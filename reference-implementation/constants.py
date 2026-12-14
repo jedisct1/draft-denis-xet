@@ -16,7 +16,6 @@ TARGET_XORB_CHUNKS = 1024  # Recommended target
 
 # Merkle tree parameters
 MEAN_BRANCHING_FACTOR = 4
-MIN_CHILDREN = 2
 MAX_CHILDREN = 2 * MEAN_BRANCHING_FACTOR + 1  # 9
 
 # BLAKE3 keyed hash keys
@@ -170,6 +169,8 @@ SHARD_HEADER_TAG = bytes(
         169,
     ]
 )
+
+SHARD_FOOTER_SIZE = 200
 
 # File flags
 FILE_FLAG_WITH_VERIFICATION = 1 << 31

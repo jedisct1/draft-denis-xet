@@ -496,6 +496,239 @@ def test_file_hash():
     print("  PASSED\n")
 
 
+def _expect_value_error(fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except ValueError:
+        return
+    raise AssertionError(f"{fn.__name__} accepted invalid input")
+
+
+def test_xorb_validation_and_upload_format():
+    """Test footerless xorb upload format, reserved footer bytes, and header validation."""
+    print("Testing xorb validation and upload format...")
+
+    import struct
+    import lz4.frame
+    from constants import COMPRESSION_BYTE_GROUPING_4_LZ4, COMPRESSION_NONE, MAX_CHUNK_SIZE
+    from xorb import (
+        MAIN_FOOTER_IDENT,
+        Xorb,
+        ChunkEntry,
+        serialize_xorb,
+        deserialize_xorb,
+        extract_chunk_range,
+        _encode_u24_le,
+    )
+
+    chunk1_data = b"alpha" * 200
+    chunk2_data = b"beta" * 250
+    xorb = Xorb(
+        chunks=[
+            ChunkEntry(data=chunk1_data, chunk_hash=compute_chunk_hash(chunk1_data)),
+            ChunkEntry(data=chunk2_data, chunk_hash=compute_chunk_hash(chunk2_data)),
+        ]
+    )
+
+    # An upload body is the stored xorb without its footer and length trailer
+    upload_bytes = serialize_xorb(xorb, include_footer=False)
+    stored_bytes = serialize_xorb(xorb, include_footer=True)
+    info_len = struct.unpack("<I", stored_bytes[-4:])[0]
+    assert upload_bytes == stored_bytes[: len(stored_bytes) - 4 - info_len]
+    assert stored_bytes[len(upload_bytes) :].startswith(MAIN_FOOTER_IDENT)
+
+    recovered_upload = deserialize_xorb(upload_bytes, has_footer=False)
+    assert [c.data for c in recovered_upload.chunks] == [chunk1_data, chunk2_data]
+    assert recovered_upload.xorb_hash == xorb.xorb_hash
+    assert extract_chunk_range(upload_bytes, 1, 2) == [chunk2_data]
+
+    # Readers must ignore all 16 footer buffer bytes, including the reserved ones.
+    # The reserved 12 bytes sit right before the 4-byte info length.
+    mutated = bytearray(stored_bytes)
+    mutated[-16:-4] = b"\xaa" * 12
+    assert deserialize_xorb(bytes(mutated)).xorb_hash == xorb.xorb_hash
+
+    def raw_chunk(compressed_size, uncompressed_size, payload, compression=COMPRESSION_NONE):
+        return (
+            bytes([0])
+            + _encode_u24_le(compressed_size)
+            + bytes([compression])
+            + _encode_u24_le(uncompressed_size)
+            + payload
+        )
+
+    oversized = 2 * MAX_CHUNK_SIZE + 1
+    bg4_payload = lz4.frame.compress(bytes(405))
+    for bad in (
+        raw_chunk(4, MAX_CHUNK_SIZE + 1, b"abcd"),
+        raw_chunk(oversized, 4, bytes(oversized)),
+        raw_chunk(8, 8, b"abcd"),
+        raw_chunk(4, 5, b"abcd"),
+        raw_chunk(len(bg4_payload), 400, bg4_payload, COMPRESSION_BYTE_GROUPING_4_LZ4),
+    ):
+        _expect_value_error(deserialize_xorb, bad, has_footer=False)
+        _expect_value_error(extract_chunk_range, bad, 0, 1)
+
+    print("  PASSED\n")
+
+
+def test_protocol_upload_download_and_keyed_dedup():
+    """Test end-to-end upload, keyed global dedup, empty files, and partial range download."""
+    print("Testing upload/download protocol and keyed global dedup...")
+
+    import hashlib
+    import struct
+    from api import (
+        ByteRange,
+        ChunkRange,
+        DeduplicationCache,
+        FetchInfo,
+        ReconstructionResponse,
+        ReconstructionTerm,
+    )
+    from constants import SHARD_FOOTER_SIZE
+    from hashing import compute_keyed_chunk_hash
+    from protocol import DownloadSession, UploadSession
+    from shard import (
+        ShardBuilder,
+        deserialize_shard,
+        serialize_shard_for_upload,
+        serialize_shard_header,
+    )
+    from xorb import _split_xorb_regions, deserialize_xorb, serialize_xorb
+
+    # A global dedup response protects its chunk hashes with the footer's chunk_hash_key
+    chunk_key = bytes(range(1, 33))
+    existing_xorb_hash = bytes([0x42] * 32)
+    sample_chunk = b"shared deduplicated chunk payload" * 10
+    sample_chunk_hash = compute_chunk_hash(sample_chunk)
+    keyed_chunk_hash = compute_keyed_chunk_hash(sample_chunk_hash, chunk_key)
+
+    dedup_builder = ShardBuilder()
+    dedup_builder.add_cas_block(
+        existing_xorb_hash, [keyed_chunk_hash], [len(sample_chunk)], 0
+    )
+    body = serialize_shard_for_upload(dedup_builder.build())[48:]
+    footer = bytearray(SHARD_FOOTER_SIZE)
+    footer[0:8] = struct.pack("<Q", 1)
+    footer[72:104] = chunk_key
+    dedup_shard = deserialize_shard(
+        serialize_shard_header(version=2, footer_size=SHARD_FOOTER_SIZE)
+        + body
+        + bytes(footer)
+    )
+    assert dedup_shard.footer.chunk_hash_key == chunk_key
+
+    cache = DeduplicationCache()
+    cache.add_from_shard(dedup_shard)
+    assert cache.get(sample_chunk_hash) == (existing_xorb_hash, 0)
+    assert cache.get(compute_chunk_hash(b"missing chunk")) is None
+
+    class MockCASClient:
+        def __init__(self):
+            self.xorbs: dict[bytes, bytes] = {}
+            self.shards: list[bytes] = []
+            self.files = {}
+
+        def query_chunk_dedup(self, chunk_hash: bytes):
+            return dedup_shard if chunk_hash == sample_chunk_hash else None
+
+        def upload_xorb(self, xorb_hash: bytes, xorb_data: bytes) -> bool:
+            # Like a real server, rebuild the footer before storing the xorb
+            xorb_obj = deserialize_xorb(xorb_data, has_footer=False)
+            assert xorb_obj.xorb_hash == xorb_hash
+            self.xorbs[xorb_hash] = serialize_xorb(xorb_obj)
+            return True
+
+        def upload_shard(self, shard_data: bytes) -> int:
+            self.shards.append(shard_data)
+            for fb in deserialize_shard(shard_data).file_blocks:
+                self.files[fb.file_hash] = fb
+            return 1
+
+        def get_reconstruction(self, file_hash: bytes, byte_range=None):
+            terms = [
+                ReconstructionTerm(
+                    xorb_hash=e.cas_hash,
+                    unpacked_length=e.unpacked_segment_bytes,
+                    chunk_range=ChunkRange(e.chunk_index_start, e.chunk_index_end),
+                )
+                for e in self.files[file_hash].entries
+            ]
+            fetch_info: dict[bytes, list[FetchInfo]] = {}
+            for t in terms:
+                _, xorb_footer = _split_xorb_regions(self.xorbs[t.xorb_hash])
+                chunk_starts = [0] + xorb_footer.chunk_boundary_offsets
+                fetch_info.setdefault(t.xorb_hash, []).append(
+                    FetchInfo(
+                        chunk_range=t.chunk_range,
+                        url=f"mock://{hash_to_string(t.xorb_hash)}",
+                        url_range=ByteRange(
+                            chunk_starts[t.chunk_range.start],
+                            chunk_starts[t.chunk_range.end] - 1,
+                        ),
+                    )
+                )
+            return ReconstructionResponse(
+                offset_into_first_range=byte_range[0] if byte_range else 0,
+                terms=terms,
+                fetch_info=fetch_info,
+            )
+
+        def download_xorb_range(self, url: str, byte_range: ByteRange) -> bytes:
+            stored = self.xorbs[string_to_hash(url.removeprefix("mock://"))]
+            return stored[byte_range.start : byte_range.end + 1]
+
+    client = MockCASClient()
+    file1_data = b"first file data " * 100
+    file2_data = b"second file data " * 100
+
+    upload_session = UploadSession(client, enable_global_dedup=True)
+    for data in (file1_data, file2_data, b"", sample_chunk):
+        upload_session.add_file(data)
+    hashes = upload_session.upload()
+
+    assert len(client.shards) == 1
+    uploaded_shard = deserialize_shard(client.shards[0])
+    assert len(uploaded_shard.file_blocks) == 4
+
+    # FileMetadataExt stores the SHA-256 in XET internal hash byte order on the wire
+    file1_sha256 = hashlib.sha256(file1_data)
+    assert string_to_hash(file1_sha256.hexdigest()) in client.shards[0]
+    assert uploaded_shard.file_blocks[0].metadata_ext.sha256_hash == file1_sha256.digest()
+
+    # The shard parsed, so the empty file carries WITH_VERIFICATION like the others
+    assert all(
+        len(fb.verification_entries) == len(fb.entries)
+        for fb in uploaded_shard.file_blocks
+    )
+
+    # The first chunk of each file is flagged as eligible for global dedup
+    cas_blocks = {cb.cas_hash: cb for cb in uploaded_shard.cas_blocks}
+    for fb in uploaded_shard.file_blocks[:2]:
+        first = fb.entries[0]
+        flags = cas_blocks[first.cas_hash].entries[first.chunk_index_start].flags
+        assert flags & CHUNK_FLAG_GLOBAL_DEDUP_ELIGIBLE
+
+    # sample_chunk was found through the keyed global dedup shard
+    fb_dedup = uploaded_shard.file_blocks[3]
+    assert len(fb_dedup.entries) == 1
+    assert fb_dedup.entries[0].cas_hash == existing_xorb_hash
+    assert fb_dedup.entries[0].chunk_index_start == 0
+    assert fb_dedup.entries[0].chunk_index_end == 1
+
+    # file2 starts at chunk 1 of the shared xorb, which exercises range rebasing
+    download_session = DownloadSession(client)
+    assert download_session.download(hashes[0]) == file1_data
+    assert download_session.download(hashes[1]) == file2_data
+    assert download_session.download(hashes[2]) == b""
+    # A range ending past EOF is clamped
+    assert download_session.download(hashes[1], (10, len(file2_data) + 500)) == file2_data[10:]
+    assert download_session.download(hashes[1], (10, 49)) == file2_data[10:50]
+
+    print("  PASSED\n")
+
+
 def run_all_tests():
     """Run all tests."""
     print("=" * 60)
@@ -513,6 +746,8 @@ def run_all_tests():
     test_byte_grouping()
     test_merkle_tree()
     test_file_hash()
+    test_xorb_validation_and_upload_format()
+    test_protocol_upload_download_and_keyed_dedup()
 
     print("=" * 60)
     print("All tests PASSED!")

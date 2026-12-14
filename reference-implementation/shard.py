@@ -9,10 +9,12 @@ from typing import Optional
 
 from constants import (
     SHARD_HEADER_TAG,
+    SHARD_FOOTER_SIZE,
     FILE_FLAG_WITH_VERIFICATION,
     FILE_FLAG_WITH_METADATA_EXT,
     CHUNK_FLAG_GLOBAL_DEDUP_ELIGIBLE,
 )
+from hashing import hash_to_string, is_global_dedup_eligible, string_to_hash
 
 
 @dataclass
@@ -37,7 +39,7 @@ class FileVerificationEntry:
 class FileMetadataExt:
     """Extended file metadata."""
 
-    sha256_hash: bytes  # 32-byte SHA-256 of file contents
+    sha256_hash: bytes  # 32-byte SHA-256 digest of file contents
 
 
 @dataclass
@@ -203,11 +205,11 @@ def serialize_file_metadata_ext(metadata: FileMetadataExt) -> bytes:
     """Serialize FileMetadataExt (48 bytes).
 
     Format:
-    - Bytes 0-31: SHA-256 hash of file contents
+    - Bytes 0-31: SHA-256 hash of file contents in XET internal hash byte order
     - Bytes 32-47: Reserved (zeros)
     """
     result = bytearray(48)
-    result[0:32] = metadata.sha256_hash
+    result[0:32] = string_to_hash(metadata.sha256_hash.hex())
     # Bytes 32-47 are zeros (reserved)
     return bytes(result)
 
@@ -266,7 +268,7 @@ def serialize_cas_chunk_sequence_entry(entry: CASChunkSequenceEntry) -> bytes:
 
 
 def serialize_shard_for_upload(shard: Shard) -> bytes:
-    """Serialize shard for upload (without footer).
+    """Serialize shard for upload (without lookup tables and footer).
 
     Structure:
     - Header (48 bytes)
@@ -277,16 +279,21 @@ def serialize_shard_for_upload(shard: Shard) -> bytes:
         shard: The shard to serialize.
 
     Returns:
-        Serialized shard bytes (without footer).
+        Serialized shard bytes (without lookup tables and footer).
     """
     result = bytearray()
 
-    # Header with footer_size = 0 (no footer for uploads)
+    # Header with footer_size = 0 (no lookup tables or footer for uploads)
     result.extend(serialize_shard_header(version=2, footer_size=0))
 
-    # File info section
+    # WITH_VERIFICATION is shard-wide, so files without terms just follow the others.
+    with_verification = any(fb.verification_entries for fb in shard.file_blocks)
+
     for fb in shard.file_blocks:
-        with_verification = len(fb.verification_entries) > 0
+        if len(fb.verification_entries) != (len(fb.entries) if with_verification else 0):
+            raise ValueError(
+                "Either every file in a shard has one verification hash per term, or none has any"
+            )
         with_metadata_ext = fb.metadata_ext is not None
 
         result.extend(
@@ -348,9 +355,12 @@ def deserialize_shard(data: bytes) -> Shard:
         raise ValueError(f"Unsupported shard version: {version}")
 
     footer_size = _read_u64(data, 40)
+    if footer_size not in (0, SHARD_FOOTER_SIZE):
+        raise ValueError(f"Shard footer must be {SHARD_FOOTER_SIZE} bytes, got {footer_size}")
 
     offset = 48
     shard = Shard()
+    shard_has_verification = None
 
     # Parse file info section
     while offset < len(data):
@@ -369,6 +379,10 @@ def deserialize_shard(data: bytes) -> Shard:
         offset += 48
 
         with_verification = bool(flags & FILE_FLAG_WITH_VERIFICATION)
+        if shard_has_verification is None:
+            shard_has_verification = with_verification
+        elif with_verification != shard_has_verification:
+            raise ValueError("Some files in this shard have verification entries and others do not")
         with_metadata_ext = bool(flags & FILE_FLAG_WITH_METADATA_EXT)
 
         entries = []
@@ -399,7 +413,9 @@ def deserialize_shard(data: bytes) -> Shard:
         if with_metadata_ext:
             if offset + 48 > len(data):
                 raise ValueError(f"Truncated metadata ext at offset {offset}")
-            metadata_ext = FileMetadataExt(sha256_hash=data[offset : offset + 32])
+            metadata_ext = FileMetadataExt(
+                sha256_hash=bytes.fromhex(hash_to_string(data[offset : offset + 32]))
+            )
             offset += 48
 
         shard.file_blocks.append(
@@ -459,26 +475,30 @@ def deserialize_shard(data: bytes) -> Shard:
 
     # Parse footer if present
     if footer_size > 0:
+        if footer_size > len(data) - offset:
+            raise ValueError("Shard is too short for the footer size in its header")
         footer_offset = len(data) - footer_size
-        if footer_size >= 200:
-            shard.footer = ShardFooter(
-                version=_read_u64(data, footer_offset),
-                file_info_offset=_read_u64(data, footer_offset + 8),
-                cas_info_offset=_read_u64(data, footer_offset + 16),
-                file_lookup_offset=_read_u64(data, footer_offset + 24),
-                file_lookup_num_entries=_read_u64(data, footer_offset + 32),
-                cas_lookup_offset=_read_u64(data, footer_offset + 40),
-                cas_lookup_num_entries=_read_u64(data, footer_offset + 48),
-                chunk_lookup_offset=_read_u64(data, footer_offset + 56),
-                chunk_lookup_num_entries=_read_u64(data, footer_offset + 64),
-                chunk_hash_key=data[footer_offset + 72 : footer_offset + 104],
-                shard_creation_timestamp=_read_u64(data, footer_offset + 104),
-                shard_key_expiry=_read_u64(data, footer_offset + 112),
-                stored_bytes_on_disk=_read_u64(data, footer_offset + 168),
-                materialized_bytes=_read_u64(data, footer_offset + 176),
-                stored_bytes=_read_u64(data, footer_offset + 184),
-                footer_offset=_read_u64(data, footer_offset + 192),
-            )
+        footer_version = _read_u64(data, footer_offset)
+        if footer_version != 1:
+            raise ValueError(f"Unsupported shard footer version: {footer_version}")
+        shard.footer = ShardFooter(
+            version=footer_version,
+            file_info_offset=_read_u64(data, footer_offset + 8),
+            cas_info_offset=_read_u64(data, footer_offset + 16),
+            file_lookup_offset=_read_u64(data, footer_offset + 24),
+            file_lookup_num_entries=_read_u64(data, footer_offset + 32),
+            cas_lookup_offset=_read_u64(data, footer_offset + 40),
+            cas_lookup_num_entries=_read_u64(data, footer_offset + 48),
+            chunk_lookup_offset=_read_u64(data, footer_offset + 56),
+            chunk_lookup_num_entries=_read_u64(data, footer_offset + 64),
+            chunk_hash_key=data[footer_offset + 72 : footer_offset + 104],
+            shard_creation_timestamp=_read_u64(data, footer_offset + 104),
+            shard_key_expiry=_read_u64(data, footer_offset + 112),
+            stored_bytes_on_disk=_read_u64(data, footer_offset + 168),
+            materialized_bytes=_read_u64(data, footer_offset + 176),
+            stored_bytes=_read_u64(data, footer_offset + 184),
+            footer_offset=_read_u64(data, footer_offset + 192),
+        )
 
     return shard
 
@@ -504,7 +524,7 @@ class ShardBuilder:
             file_hash: 32-byte file hash.
             terms: List of reconstruction terms.
             verification_hashes: List of verification hashes for each term.
-            sha256_hash: Optional SHA-256 hash of file contents.
+            sha256_hash: Optional SHA-256 digest of file contents.
         """
         verification_entries = [
             FileVerificationEntry(range_hash=h) for h in verification_hashes
@@ -526,7 +546,6 @@ class ShardBuilder:
         chunk_hashes: list[bytes],
         chunk_sizes: list[int],
         serialized_size: int,
-        dedup_eligible: Optional[list[bool]] = None,
     ):
         """Add a xorb (CAS block) to the shard.
 
@@ -534,8 +553,7 @@ class ShardBuilder:
             cas_hash: 32-byte xorb hash.
             chunk_hashes: List of chunk hashes.
             chunk_sizes: List of chunk sizes (uncompressed).
-            serialized_size: Size of serialized xorb.
-            dedup_eligible: Optional list of dedup eligibility per chunk.
+            serialized_size: Size of the stored xorb, or 0 if unknown.
         """
         if cas_hash in self._cas_hashes:
             return  # Already added
@@ -545,9 +563,9 @@ class ShardBuilder:
         entries = []
         byte_offset = 0
 
-        for i, (chunk_hash, chunk_size) in enumerate(zip(chunk_hashes, chunk_sizes)):
+        for chunk_hash, chunk_size in zip(chunk_hashes, chunk_sizes):
             flags = 0
-            if dedup_eligible and dedup_eligible[i]:
+            if is_global_dedup_eligible(chunk_hash, is_first_chunk=False):
                 flags |= CHUNK_FLAG_GLOBAL_DEDUP_ELIGIBLE
 
             entries.append(
@@ -572,4 +590,11 @@ class ShardBuilder:
 
     def build(self) -> Shard:
         """Build the shard."""
+        # The first chunk of every file is eligible for global dedup.
+        cas_blocks = {cb.cas_hash: cb for cb in self.cas_blocks}
+        for fb in self.file_blocks:
+            if fb.entries and fb.entries[0].cas_hash in cas_blocks:
+                first = fb.entries[0]
+                cas_entry = cas_blocks[first.cas_hash].entries[first.chunk_index_start]
+                cas_entry.flags |= CHUNK_FLAG_GLOBAL_DEDUP_ELIGIBLE
         return Shard(file_blocks=self.file_blocks, cas_blocks=self.cas_blocks)

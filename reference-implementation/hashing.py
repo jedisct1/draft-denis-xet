@@ -13,7 +13,6 @@ from constants import (
     ZERO_KEY,
     VERIFICATION_KEY,
     MEAN_BRANCHING_FACTOR,
-    MIN_CHILDREN,
     MAX_CHILDREN,
     CHUNK_FLAG_GLOBAL_DEDUP_ELIGIBLE,
     GLOBAL_DEDUP_MODULUS,
@@ -98,8 +97,9 @@ def _next_merge_cut(entries: list[tuple[bytes, int]]) -> int:
     2. Maximum children (9) reached
     3. End of list reached
 
-    When input has 2 or fewer entries, all are merged together.
-    This ensures each internal node has at least 2 children.
+    When remaining input has 2 or fewer entries, all remaining entries are
+    merged together, which can produce a 1-child internal node for a single
+    trailing entry at the end of a level.
 
     Args:
         entries: List of (hash, size) pairs.

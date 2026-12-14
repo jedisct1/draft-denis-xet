@@ -19,7 +19,6 @@ from hashing import (
     compute_file_hash,
     compute_verification_hash,
     hash_to_string,
-    is_global_dedup_eligible,
 )
 from xorb import XorbBuilder, Xorb, serialize_xorb
 from shard import (
@@ -287,20 +286,12 @@ def write_shard(result: FileProcessingResult, output_path: Path, verbose: bool =
 
     builder = ShardBuilder()
 
-    for i, xorb_info in enumerate(result.xorbs):
-        chunk_hashes = xorb_info.chunk_hashes
-        chunk_sizes = xorb_info.chunk_sizes
-
-        dedup_eligible = [
-            is_global_dedup_eligible(h, i == 0) for i, h in enumerate(chunk_hashes)
-        ]
-
+    for xorb_info in result.xorbs:
         builder.add_cas_block(
             cas_hash=xorb_info.xorb.xorb_hash,
-            chunk_hashes=chunk_hashes,
-            chunk_sizes=chunk_sizes,
+            chunk_hashes=xorb_info.chunk_hashes,
+            chunk_sizes=xorb_info.chunk_sizes,
             serialized_size=len(xorb_info.serialized),
-            dedup_eligible=dedup_eligible,
         )
 
     builder.add_file(

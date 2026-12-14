@@ -8,7 +8,8 @@ from typing import Optional
 
 import requests
 
-from hashing import hash_to_string, string_to_hash
+from constants import ZERO_KEY
+from hashing import compute_keyed_chunk_hash, hash_to_string, string_to_hash
 from shard import deserialize_shard, Shard
 
 
@@ -173,7 +174,7 @@ class CASClient:
 
         Args:
             xorb_hash: 32-byte xorb hash.
-            xorb_data: Serialized xorb bytes.
+            xorb_data: Serialized xorb bytes (without footer).
 
         Returns:
             True if xorb was inserted, False if it already existed.
@@ -201,7 +202,7 @@ class CASClient:
         POST /v1/shards
 
         Args:
-            shard_data: Serialized shard bytes (without footer).
+            shard_data: Serialized shard bytes (without lookup tables and footer).
 
         Returns:
             Result code: 0 = shard already exists, 1 = shard was registered.
@@ -258,33 +259,28 @@ class DeduplicationResult:
 
 
 class DeduplicationCache:
-    """Cache for deduplication results."""
+    """Cache of chunk locations learned from global dedup shards."""
 
     def __init__(self):
-        # chunk_hash -> (xorb_hash, chunk_index)
-        self._cache: dict[bytes, tuple[bytes, int]] = {}
-
-    def add(self, chunk_hash: bytes, xorb_hash: bytes, chunk_index: int):
-        """Add a deduplication result to the cache."""
-        self._cache[chunk_hash] = (xorb_hash, chunk_index)
+        # chunk_hash_key -> {chunk hash as stored in the shard: (xorb_hash, chunk_index)}
+        # ZERO_KEY means the shard stores plain chunk hashes.
+        self._by_key: dict[bytes, dict[bytes, tuple[bytes, int]]] = {}
 
     def get(self, chunk_hash: bytes) -> Optional[tuple[bytes, int]]:
         """Get cached deduplication result."""
-        return self._cache.get(chunk_hash)
+        for key, entries in self._by_key.items():
+            if key == ZERO_KEY:
+                match = entries.get(chunk_hash)
+            else:
+                match = entries.get(compute_keyed_chunk_hash(chunk_hash, key))
+            if match is not None:
+                return match
+        return None
 
-    def add_from_shard(self, shard: Shard, chunk_key: Optional[bytes] = None):
-        """Populate cache from a shard's CAS info.
-
-        Args:
-            shard: Shard containing CAS blocks.
-            chunk_key: If provided, chunk hashes in shard are keyed.
-        """
-
+    def add_from_shard(self, shard: Shard):
+        """Populate cache from a global dedup shard's CAS info."""
+        key = shard.footer.chunk_hash_key if shard.footer else ZERO_KEY
+        entries = self._by_key.setdefault(key, {})
         for cas_block in shard.cas_blocks:
             for i, entry in enumerate(cas_block.entries):
-                if chunk_key and chunk_key != bytes(32):
-                    # Can't directly cache keyed hashes - they need to be
-                    # matched by computing keyed hash of local chunk hashes
-                    pass
-                else:
-                    self._cache[entry.chunk_hash] = (cas_block.cas_hash, i)
+                entries[entry.chunk_hash] = (cas_block.cas_hash, i)

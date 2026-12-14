@@ -5,11 +5,13 @@ Implements xorb serialization and deserialization for XET.
 
 import struct
 from dataclasses import dataclass
-from typing import Optional
+from itertools import islice
+from typing import Iterator, Optional
 
 import lz4.frame
 
 from constants import (
+    MAX_CHUNK_SIZE,
     MAX_XORB_SIZE,
     MAX_XORB_CHUNKS,
     COMPRESSION_NONE,
@@ -160,27 +162,34 @@ def compress_chunk(
 def decompress_chunk(
     compressed_data: bytes, compression_type: int, uncompressed_size: int
 ) -> bytes:
-    """Decompress chunk data.
+    """Decompress chunk data and check it against the header's uncompressed size.
 
     Args:
         compressed_data: Compressed chunk data.
         compression_type: Compression type from header.
-        uncompressed_size: Expected uncompressed size.
+        uncompressed_size: Uncompressed size from header.
 
     Returns:
         Decompressed chunk data.
+
+    Raises:
+        ValueError: If the compression type is unknown or the size does not match.
     """
     if compression_type == COMPRESSION_NONE:
-        return compressed_data
+        data = compressed_data
+    elif compression_type in (COMPRESSION_LZ4, COMPRESSION_BYTE_GROUPING_4_LZ4):
+        data = lz4.frame.decompress(compressed_data)
+    else:
+        raise ValueError(f"Unknown compression type: {compression_type}")
 
-    if compression_type == COMPRESSION_LZ4:
-        return lz4.frame.decompress(compressed_data)
+    if len(data) != uncompressed_size:
+        raise ValueError(
+            f"Chunk decompressed to {len(data)} bytes but its header says {uncompressed_size}"
+        )
 
     if compression_type == COMPRESSION_BYTE_GROUPING_4_LZ4:
-        grouped = lz4.frame.decompress(compressed_data)
-        return byte_ungroup_4(grouped, uncompressed_size)
-
-    raise ValueError(f"Unknown compression type: {compression_type}")
+        data = byte_ungroup_4(data, uncompressed_size)
+    return data
 
 
 def _encode_u24_le(value: int) -> bytes:
@@ -249,10 +258,6 @@ def _parse_footer(footer: bytes) -> _FooterInfo:
     trailer = footer[-FOOTER_TRAILER_SIZE:]
     num_chunks, hashes_offset, boundaries_offset = struct.unpack("<III", trailer[:12])
     footer_buffer = trailer[12:]
-    if footer_buffer[UNIQUENESS_NONCE_SIZE:] != bytes(
-        FOOTER_BUFFER_SIZE - UNIQUENESS_NONCE_SIZE
-    ):
-        raise ValueError("Reserved footer buffer bytes must be zero")
 
     hash_section_start = len(footer) - hashes_offset
     boundary_section_start = len(footer) - boundaries_offset
@@ -312,27 +317,51 @@ def _parse_footer(footer: bytes) -> _FooterInfo:
     )
 
 
-def _split_xorb_regions(data: bytes) -> tuple[bytes, Optional[_FooterInfo]]:
-    """Split serialized bytes into chunk data and optional footer metadata."""
+def _split_xorb_regions(data: bytes) -> tuple[bytes, _FooterInfo]:
+    """Split a stored xorb into its chunk data region and parsed footer."""
     if len(data) < INFO_LENGTH_SIZE:
-        return data, None
+        raise ValueError("Xorb is too short to hold a footer length")
 
     info_length = struct.unpack("<I", data[-INFO_LENGTH_SIZE:])[0]
-    if info_length == 0 or info_length > len(data) - INFO_LENGTH_SIZE:
-        return data, None
+    if info_length > len(data) - INFO_LENGTH_SIZE:
+        raise ValueError("Xorb footer length is larger than the xorb itself")
 
     footer_start = len(data) - INFO_LENGTH_SIZE - info_length
     footer = data[footer_start : len(data) - INFO_LENGTH_SIZE]
-    if not footer.startswith(MAIN_FOOTER_IDENT):
-        return data, None
-
     return data[:footer_start], _parse_footer(footer)
+
+
+def _iter_chunks(region: bytes) -> Iterator[tuple[int, bytes, int]]:
+    """Yield (compression_type, compressed_data, uncompressed_size) for each chunk.
+
+    Size fields are checked before anything is sliced or decompressed.
+    """
+    offset = 0
+    while offset < len(region):
+        if offset + 8 > len(region):
+            raise ValueError(f"Truncated chunk header at offset {offset}")
+        header = region[offset : offset + 8]
+        compressed_size = _decode_u24_le(header[1:4])
+        uncompressed_size = _decode_u24_le(header[5:8])
+        if header[0] != 0:
+            raise ValueError(f"Unknown chunk version {header[0]} at offset {offset}")
+        if uncompressed_size > MAX_CHUNK_SIZE:
+            raise ValueError(
+                f"Chunk at offset {offset} claims {uncompressed_size} bytes, "
+                f"more than the {MAX_CHUNK_SIZE} byte maximum"
+            )
+        offset += 8
+        if compressed_size > min(2 * MAX_CHUNK_SIZE, len(region) - offset):
+            raise ValueError(f"Chunk data at offset {offset} is oversized or truncated")
+        yield header[4], region[offset : offset + compressed_size], uncompressed_size
+        offset += compressed_size
 
 
 def serialize_xorb(
     xorb: Xorb,
     compression_type: int = COMPRESSION_LZ4,
     uniqueness_nonce: bytes = bytes(UNIQUENESS_NONCE_SIZE),
+    include_footer: bool = True,
 ) -> bytes:
     """Serialize a xorb to binary format.
 
@@ -340,8 +369,8 @@ def serialize_xorb(
     - Sequence of chunk entries, each with:
       - 8-byte header
       - Variable-length compressed data
-    - CasObjectInfo footer
-    - 4-byte footer length
+    - CasObjectInfo footer (omitted when include_footer is False, e.g. uploads)
+    - 4-byte footer length (when footer is included)
 
     Chunk header (8 bytes):
     - Byte 0: Version (must be 0)
@@ -353,6 +382,7 @@ def serialize_xorb(
         xorb: The xorb to serialize.
         compression_type: Default compression type to use.
         uniqueness_nonce: Optional 4-byte value for the footer buffer.
+        include_footer: Whether to append CasObjectInfo footer and length trailer.
 
     Returns:
         Serialized xorb bytes.
@@ -402,20 +432,22 @@ def serialize_xorb(
         unpacked_offset += uncompressed_size
         unpacked_chunk_offsets.append(unpacked_offset)
 
-    footer = _build_footer(
-        xorb, chunk_boundary_offsets, unpacked_chunk_offsets, uniqueness_nonce
-    )
-    result.extend(footer)
-    result.extend(struct.pack("<I", len(footer)))
+    if include_footer:
+        footer = _build_footer(
+            xorb, chunk_boundary_offsets, unpacked_chunk_offsets, uniqueness_nonce
+        )
+        result.extend(footer)
+        result.extend(struct.pack("<I", len(footer)))
 
     return bytes(result)
 
 
-def deserialize_xorb(data: bytes) -> Xorb:
+def deserialize_xorb(data: bytes, has_footer: bool = True) -> Xorb:
     """Deserialize binary xorb data.
 
     Args:
         data: Serialized xorb bytes.
+        has_footer: False for an upload body, which is only the chunk data region.
 
     Returns:
         Xorb object with decompressed chunks.
@@ -423,41 +455,20 @@ def deserialize_xorb(data: bytes) -> Xorb:
     Raises:
         ValueError: If format is invalid.
     """
-    chunk_data_region, footer_info = _split_xorb_regions(data)
+    if has_footer:
+        chunk_data_region, footer_info = _split_xorb_regions(data)
+    else:
+        chunk_data_region, footer_info = data, None
+
     chunks = []
-    offset = 0
-
-    while offset < len(chunk_data_region):
-        if offset + 8 > len(chunk_data_region):
-            raise ValueError(f"Truncated header at offset {offset}")
-
-        header = chunk_data_region[offset : offset + 8]
-        version = header[0]
-        if version != 0:
-            raise ValueError(f"Unknown chunk version {version} at offset {offset}")
-
-        compressed_size = _decode_u24_le(header[1:4])
-        compression_type = header[4]
-        uncompressed_size = _decode_u24_le(header[5:8])
-
-        offset += 8
-
-        if offset + compressed_size > len(chunk_data_region):
-            raise ValueError(f"Truncated chunk data at offset {offset}")
-
-        compressed_data = chunk_data_region[offset : offset + compressed_size]
-        offset += compressed_size
-
-        # Decompress
-        chunk_data = decompress_chunk(
-            compressed_data, compression_type, uncompressed_size
-        )
-        chunk_hash = compute_chunk_hash(chunk_data)
-
+    for compression_type, compressed_data, uncompressed_size in _iter_chunks(
+        chunk_data_region
+    ):
+        chunk_data = decompress_chunk(compressed_data, compression_type, uncompressed_size)
         chunks.append(
             ChunkEntry(
                 data=chunk_data,
-                chunk_hash=chunk_hash,
+                chunk_hash=compute_chunk_hash(chunk_data),
                 compressed_data=compressed_data,
                 compression_type=compression_type,
             )
@@ -479,50 +490,25 @@ def deserialize_xorb(data: bytes) -> Xorb:
     return xorb
 
 
-def extract_chunk_range(data: bytes, start_index: int, end_index: int) -> list[bytes]:
-    """Extract a range of chunks from serialized xorb data.
+def extract_chunk_range(
+    chunk_data_region: bytes, start_index: int, end_index: int
+) -> list[bytes]:
+    """Extract a range of chunks from a fetched slice of a xorb's chunk data region.
 
     Args:
-        data: Serialized xorb bytes.
-        start_index: Start chunk index (inclusive).
-        end_index: End chunk index (exclusive).
+        chunk_data_region: Chunk entries as returned by a ranged xorb download.
+        start_index: Start chunk index within the slice (inclusive).
+        end_index: End chunk index within the slice (exclusive).
 
     Returns:
         List of decompressed chunk data.
     """
-    chunk_data_region, _ = _split_xorb_regions(data)
-    chunks = []
-    offset = 0
-    chunk_index = 0
-
-    while offset < len(chunk_data_region) and chunk_index < end_index:
-        if offset + 8 > len(chunk_data_region):
-            raise ValueError(f"Truncated header at offset {offset}")
-
-        header = chunk_data_region[offset : offset + 8]
-        version = header[0]
-        if version != 0:
-            raise ValueError(f"Unknown chunk version {version}")
-
-        compressed_size = _decode_u24_le(header[1:4])
-        compression_type = header[4]
-        uncompressed_size = _decode_u24_le(header[5:8])
-
-        offset += 8
-        if offset + compressed_size > len(chunk_data_region):
-            raise ValueError(f"Truncated chunk data at offset {offset}")
-        compressed_data = chunk_data_region[offset : offset + compressed_size]
-        offset += compressed_size
-
-        if chunk_index >= start_index:
-            chunk_data = decompress_chunk(
-                compressed_data, compression_type, uncompressed_size
-            )
-            chunks.append(chunk_data)
-
-        chunk_index += 1
-
-    return chunks
+    return [
+        decompress_chunk(compressed_data, compression_type, uncompressed_size)
+        for compression_type, compressed_data, uncompressed_size in islice(
+            _iter_chunks(chunk_data_region), start_index, end_index
+        )
+    ]
 
 
 class XorbBuilder:

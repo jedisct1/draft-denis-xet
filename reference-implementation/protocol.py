@@ -12,7 +12,6 @@ from hashing import (
     compute_chunk_hash,
     compute_file_hash,
     compute_verification_hash,
-    compute_xorb_hash,
     is_global_dedup_eligible,
 )
 from xorb import XorbBuilder, serialize_xorb, extract_chunk_range
@@ -21,7 +20,7 @@ from shard import (
     FileDataSequenceEntry,
     serialize_shard_for_upload,
 )
-from api import CASClient, DeduplicationCache, FetchInfo
+from api import CASClient, DeduplicationCache, FetchInfo, ReconstructionTerm
 
 
 @dataclass
@@ -149,8 +148,8 @@ class UploadSession:
         for i, (file_idx, chunk) in enumerate(all_chunks):
             self._report_progress("dedup", i + 1, total)
 
-            # Check local session cache first
-            if chunk.hash in self._local_chunk_locations:
+            # Skip chunks already covered by a shard from an earlier query
+            if self.dedup_cache.get(chunk.hash) is not None:
                 continue
 
             # Check global dedup if eligible and enabled
@@ -170,11 +169,11 @@ class UploadSession:
                 return
 
             xorb = builder.build()
-            serialized = serialize_xorb(xorb)
+            serialized = serialize_xorb(xorb, include_footer=False)
 
             chunk_hashes = [c.chunk_hash for c in xorb.chunks]
             chunk_sizes = [len(c.data) for c in xorb.chunks]
-            xorb_hash = compute_xorb_hash(chunk_hashes, chunk_sizes)
+            xorb_hash = xorb.xorb_hash
 
             # Record locations for all chunks in this xorb
             for idx, c in enumerate(xorb.chunks):
@@ -350,21 +349,14 @@ class UploadSession:
                 sha256_hash=file_info.sha256_hash,
             )
 
-        # Add CAS blocks for new xorbs
+        # Add CAS blocks for new xorbs.
+        # The upload body has no footer, so the stored size is left unspecified.
         for xorb in self.xorbs:
-            # Determine dedup eligibility for each chunk
-            dedup_eligible = []
-            for i, chunk_hash in enumerate(xorb.chunk_hashes):
-                is_first = i == 0  # First chunk of xorb is eligible
-                eligible = is_global_dedup_eligible(chunk_hash, is_first)
-                dedup_eligible.append(eligible)
-
             shard_builder.add_cas_block(
                 cas_hash=xorb.xorb_hash,
                 chunk_hashes=xorb.chunk_hashes,
                 chunk_sizes=xorb.chunk_sizes,
-                serialized_size=len(xorb.serialized_data),
-                dedup_eligible=dedup_eligible,
+                serialized_size=0,
             )
 
         shard = shard_builder.build()
@@ -505,6 +497,11 @@ class DownloadSession:
                 )
 
             chunk_data = b"".join(term_chunks)
+            if len(chunk_data) != term.unpacked_length:
+                raise ValueError(
+                    f"Term unpacked length mismatch: got {len(chunk_data)}, "
+                    f"expected {term.unpacked_length}"
+                )
 
             # Apply offset for first term
             if term_idx == 0 and recon.offset_into_first_range > 0:
