@@ -83,7 +83,7 @@ This enables efficient deduplication not only within a single file across versio
 
 The protocol is designed around several key principles:
 
-- Determinism: Given the same input data, any conforming implementation MUST produce identical chunks, hashes, and serialized formats, ensuring interoperability.
+- Determinism: Given the same input data, any conforming implementation MUST produce identical chunks and hashes, and interoperable serialized formats.
 - Content Addressing: All objects (chunks, xorbs, files) are identified by cryptographic hashes of their content, enabling integrity verification and natural deduplication.
 - Efficient Transfer: The reconstruction-based download model allows clients to fetch only the data they need, supporting range queries and parallel downloads.
 - Algorithm Agility: The chunking and hashing algorithms are encapsulated in algorithm suites, enabling future evolution while maintaining compatibility within a deployment.
@@ -282,7 +282,7 @@ The following rules govern chunk boundary placement:
 2. Boundaries MUST be forced when `MAX_CHUNK_SIZE` bytes have been processed, regardless of hash value.
 3. Between minimum and maximum sizes, boundaries are placed when `(h & MASK) == 0`.
 4. The final chunk MAY be smaller than `MIN_CHUNK_SIZE` if it represents the end of the file.
-5. Files smaller than `MIN_CHUNK_SIZE` produce a single chunk.
+5. Non-empty files smaller than `MIN_CHUNK_SIZE` produce a single chunk; empty files produce zero chunks.
 
 ## Determinism Requirements
 
@@ -300,7 +300,8 @@ Other algorithm suites MUST specify their own determinism requirements.
 
 Implementations MAY skip boundary checks until `chunk_size` reaches `MIN_CHUNK_SIZE`, since boundaries are forbidden before that point.
 
-They MUST still update the rolling hash for every byte; skipping hash updates would change `h` and therefore alter boundary placement, violating determinism.
+Because `Gearhash` updates `h` with a 1-bit left shift and 64-bit wrapping arithmetic, the hash state depends only on the most recent 64 bytes.
+Implementations MAY skip rolling hash updates for up to the first `MIN_CHUNK_SIZE - 64` bytes of a chunk, provided at least 64 bytes are processed before checking for a boundary at `MIN_CHUNK_SIZE` so that boundary placement remains identical.
 
 # Hashing Methods {#hashing-methods}
 
@@ -365,7 +366,7 @@ Where:
 
 - `{hash_hex}` is the 64-character lowercase hexadecimal representation of the child hash as defined in {{hash-string-format}}
 - `{size}` is the decimal representation of the child's byte size
-- Lines are separated by newline characters (`\n`)
+- Each line is terminated by a newline character (`\n`)
 
 ### Merkle Tree Construction {#merkle-tree}
 
@@ -376,7 +377,6 @@ This algorithm iteratively collapses a list of (hash, size) pairs until a single
 
 ~~~
 MEAN_BRANCHING_FACTOR = 4
-MIN_CHILDREN = 2
 MAX_CHILDREN = 2 * MEAN_BRANCHING_FACTOR + 1  # 9
 ~~~
 
@@ -389,8 +389,7 @@ A cut point occurs when:
 2. The maximum number of children (9) has been reached, OR
 3. The end of the input list is reached
 
-Note: When the input has 2 or fewer hashes, all are merged together.
-This ensures each internal node has at least 2 children.
+Note: When the remaining input has 2 or fewer hashes, all remaining entries are merged together, which can produce a 1-child internal node for a single trailing entry at the end of a level.
 
 ~~~ pseudocode
 function next_merge_cut(hashes):
@@ -632,6 +631,8 @@ Serialized xorbs have a footer so readers can locate metadata by seeking from th
 
 The final 4-byte little-endian integer stores the length of the `CasObjectInfo` block immediately preceding it (the length does not include the 4-byte length field itself).
 
+When uploading xorbs, clients SHOULD omit the `CasObjectInfo` footer and 4-byte length trailer (sending only the chunk data region); servers reconstruct and append the footer before storage.
+
 The chunk data region consists of consecutive chunk entries, each containing an 8-byte header followed by the compressed chunk data.
 
 ## Chunk Header Format
@@ -657,8 +658,8 @@ Given the maximum chunk size of 128 KiB, this provides ample range.
 
 Implementations MUST validate size fields before allocating buffers or invoking decompression:
 
-- `uncompressed_size` MUST be greater than zero and MUST NOT exceed `MAX_CHUNK_SIZE` (128 KiB). Chunks that declare larger sizes MUST be rejected and the containing xorb considered invalid.
-- `compressed_size` MUST be greater than zero and MUST NOT exceed the lesser of `MAX_CHUNK_SIZE` and the remaining bytes in the serialized xorb payload. Oversize or truncated compressed payloads MUST cause the xorb to be rejected.
+- `uncompressed_size` MUST NOT exceed `MAX_CHUNK_SIZE` (128 KiB). Chunks that declare larger sizes MUST be rejected and the containing xorb considered invalid.
+- `compressed_size` MUST NOT exceed the lesser of `2 * MAX_CHUNK_SIZE` (256 KiB) and the remaining bytes in the serialized xorb payload. Oversize or truncated compressed payloads MUST cause the xorb to be rejected.
 
 ### Compression Type
 
@@ -686,7 +687,7 @@ This is the default compression scheme for most data.
 A two-stage compression optimized for structured data (e.g., floating-point arrays):
 
 1. Byte Grouping Phase: Reorganize bytes by position within 4-byte groups
-2. `LZ4` Compression: Apply `LZ4` to the reorganized data
+2. `LZ4` Compression: Apply `LZ4` Frame format compression to the reorganized data
 
 Byte grouping transformation:
 
@@ -753,7 +754,7 @@ Implementations MUST serialize fields in this exact order and reject unknown ide
 ### Main Header
 
 - Ident: `"XETBLOB"` (7 ASCII bytes)
-- Version: 8-bit unsigned, MUST be `1`
+- Version: 8-bit unsigned; MUST be `1` when written (readers MAY also accept legacy version `0` xorbs)
 - Xorb hash: 32-byte Merkle hash from {{xorb-hashes}}
 
 ### Hash Section
@@ -779,7 +780,7 @@ Implementations MUST serialize fields in this exact order and reject unknown ide
 - `num_chunks`: 32-bit unsigned (repeated for convenience)
 - Hashes section offset from end: 32-bit unsigned byte offset from the end of the footer to the start of the hash section
 - Boundary section offset from end: 32-bit unsigned byte offset from the end of the footer to the start of the boundary section
-- Footer buffer: 16 bytes. The first 4 bytes MAY contain a uniqueness nonce and MUST be ignored by readers. The remaining 12 bytes are reserved and MUST be zero.
+- Footer buffer: 16 bytes. The first 4 bytes MAY contain a uniqueness nonce and MUST be ignored by readers. The remaining 12 bytes are reserved, MUST be zero when written, and MUST be ignored by readers.
 
 The 4-byte length trailer that follows the footer stores `info_length` (little-endian 32-bit unsigned) for the `CasObjectInfo` block only.
 This length field is not counted inside the footer itself.
@@ -811,7 +812,9 @@ When downloading a byte range rather than the complete file:
 
 1. The reconstruction API returns only terms overlapping the requested range.
 2. The `offset_into_first_range` field indicates bytes to skip in the first term.
-3. The client MUST truncate output to match the requested range length.
+3. If the reconstructed output after skipping `offset_into_first_range` exceeds the requested range length, the client MUST truncate output to the requested length (ranges extending past end of file return only the available bytes).
+
+For an empty (zero-byte) file, a full-file query or a range starting at offset `0` returns an empty `terms` list with `offset_into_first_range` set to `0`; a range with a non-zero start offset returns `416 Range Not Satisfiable`.
 
 # Shard Format {#shard-format}
 
@@ -832,6 +835,9 @@ Shards serve two purposes:
 +--------------------------------------------------------+
 |                    CAS Info Section                    |
 |              (variable, ends with bookend)             |
++--------------------------------------------------------+
+|                Lookup Tables (variable)                |
+|            (optional; omitted for upload API)          |
 +--------------------------------------------------------+
 |                   Footer (200 bytes)                   |
 |                (omitted for upload API)                |
@@ -922,10 +928,13 @@ Offset  Size  Field
 
 File Flags:
 
-| Bit | Name                | Description                                    |
-| --- | ------------------- | ---------------------------------------------- |
-| 31  | `WITH_VERIFICATION` | `FileVerificationEntry` present for each entry |
-| 30  | `WITH_METADATA_EXT` | `FileMetadataExt` present at end               |
+| Bit  | Name                | Description                                    |
+| ---- | ------------------- | ---------------------------------------------- |
+| 31   | `WITH_VERIFICATION` | `FileVerificationEntry` present for each entry |
+| 30   | `WITH_METADATA_EXT` | `FileMetadataExt` present at end               |
+| 0-29 | Reserved            | MUST be zero                                   |
+
+Within a shard, all file blocks MUST consistently either set `WITH_VERIFICATION` or omit it.
 
 ### `FileDataSequenceEntry`
 
@@ -967,6 +976,8 @@ Offset  Size  Field
 32      16    Reserved (zeros)
 ~~~
 
+The SHA-256 digest is stored in XET's internal hash byte order rather than raw big-endian digest order: each 8-byte segment of the standard 32-byte SHA-256 digest is byte-reversed (equivalently, `string_to_hash(sha256_hex)` as defined in {{hash-string-format}}), so that `hash_to_string` reproduces the standard hexadecimal SHA-256 digest.
+
 ### Bookend Entry
 
 The file info section ends with a 48-byte bookend:
@@ -997,6 +1008,8 @@ Offset  Size  Field
 40      4     Num Bytes in CAS (32-bit unsigned, total uncompressed)
 44      4     Num Bytes on Disk (32-bit unsigned, serialized xorb size)
 ~~~
+
+`Num Bytes on Disk` MAY be set to `0` when the serialized xorb size is not specified.
 
 ### `CASChunkSequenceEntry`
 
@@ -1036,7 +1049,7 @@ Chunk 2: unpacked_segment_bytes = 500
          byte_range_start = 3000
 ~~~
 
-This field enables efficient seeking within a xorb without decompressing all preceding chunks.
+This field records each chunk's starting position within the uncompressed xorb stream.
 
 #### Chunk Flags
 
@@ -1052,7 +1065,8 @@ The CAS info section ends with a 48-byte bookend (same format as file info booke
 ## Footer {#shard-footer}
 
 The footer is 200 bytes at the end of the shard.
-It is REQUIRED for stored shards but MUST be omitted when uploading shards via the upload API.
+It is REQUIRED for stored shards.
+When uploading shards via the upload API, clients SHOULD omit the lookup tables and footer (setting `footer_size` in the header to `0`), and servers MUST ignore any trailing lookup tables or footer if present.
 
 ~~~
 Offset  Size  Field
@@ -1076,11 +1090,15 @@ Offset  Size  Field
 192     8     Footer Offset (64-bit unsigned)
 ~~~
 
-Total size: 200 bytes
+Total size: 200 bytes.
+`Shard Creation Timestamp` MAY be `0` when omitted for content-addressed determinism; `Shard Key Expiry` MAY be `0` or `2^64 - 1` when no expiry applies.
 
 ### Lookup Tables
 
-Between the CAS info section and the footer, stored shards include lookup tables for efficient searching:
+Between the CAS info section and the footer, stored shards MAY include lookup tables for efficient searching.
+Any lookup table MAY be omitted by setting its entry count to `0` (with its offset set to the byte position where that table would start; if all lookup tables are omitted, all three offsets equal `footer_offset`).
+
+Each lookup table stores a 64-bit truncated hash computed as the first 8 raw bytes of the hash interpreted as a little-endian unsigned integer, and entries are sorted in ascending numeric order of that truncated hash for binary search.
 
 #### File Lookup Table
 
@@ -1094,7 +1112,7 @@ Offset  Size  Field
 8       4     File Info Entry Index (32-bit unsigned)
 ~~~
 
-Entries are sorted by truncated hash for binary search.
+`File Info Entry Index` is in units of 48-byte records from `file_info_offset` (the file block starts at byte offset `file_info_offset + 48 * index`).
 
 #### CAS Lookup Table
 
@@ -1108,7 +1126,7 @@ Offset  Size  Field
 8       4     CAS Info Entry Index (32-bit unsigned)
 ~~~
 
-Entries are sorted by truncated hash for binary search.
+`CAS Info Entry Index` is in units of 48-byte records from `cas_info_offset` (the `CASChunkSequenceHeader` starts at byte offset `cas_info_offset + 48 * index`).
 
 #### Chunk Lookup Table
 
@@ -1123,15 +1141,15 @@ Offset  Size  Field
 12      4     Chunk Index within CAS (32-bit unsigned)
 ~~~
 
-Entries are sorted by truncated hash for binary search.
+`CAS Entry Index` is the 48-byte record index of the containing `CASChunkSequenceHeader` from `cas_info_offset`, and `Chunk Index within CAS` is the 0-based chunk index within that CAS block (so the `CASChunkSequenceEntry` starts at byte offset `cas_info_offset + 48 * (cas_entry_index + 1 + chunk_index)`).
 When keyed hash protection is enabled, the truncated hash is computed from the keyed chunk hash, not the original.
 
 ### Chunk Hash Key Usage
 
-In global deduplication responses, chunk hashes in the CAS info section are protected with a keyed hash.
-Clients MUST:
+In global deduplication responses, chunk hashes in the CAS info section are protected with a keyed hash when `footer.chunk_hash_key` is non-zero.
+In that case, clients MUST:
 
-1. Compute `keyed_hash(footer.chunk_hash_key, their_chunk_hash)` for each local chunk
+1. Compute the suite's keyed hash (`blake3_keyed_hash(footer.chunk_hash_key, their_chunk_hash)` for `XET-BLAKE3-GEARHASH-LZ4`) over the raw 32-byte chunk hash for each local chunk
 2. Search for matches in the shard's CAS info section using the keyed hashes
 3. Use matched xorb references for deduplication
 
@@ -1224,7 +1242,7 @@ Group new (non-deduplicated) chunks into xorbs:
 
 For each new xorb:
 
-1. Serialize using the format in {{xorb-format}}
+1. Serialize using the format in {{xorb-format}} (omitting the `CasObjectInfo` footer and 4-byte length trailer)
 2. Upload to the CAS server
 3. Verify successful response
 
@@ -1242,7 +1260,7 @@ Build the shard structure:
 
 ## Step 6: Shard Upload
 
-1. Serialize the shard without footer
+1. Serialize the shard without lookup tables and footer (with `footer_size` set to `0`)
 2. Upload to the CAS server
 3. Verify successful response
 
@@ -1251,7 +1269,7 @@ Build the shard structure:
 The following ordering constraints apply:
 
 - All xorbs referenced by a shard MUST be uploaded before the shard
-- Chunk computation for a file must complete before xorb formation
+- Chunk computation for a file must complete before computing its file hash and forming the shard
 - Xorb hash computation must complete before shard formation
 
 Within these constraints, operations MAY be parallelized:
@@ -1281,25 +1299,24 @@ The reconstruction response provides:
 
 For each term:
 
-1. Identify the xorb and byte range needed for the term's chunk range
-2. Download the xorb data from the provided URL
-3. Use HTTP range requests when only a portion of the xorb is needed
+1. Find the `fetch_info` entry for the term's xorb hash whose chunk `range` contains `term.range` (`fetch_info.range.start <= term.range.start` and `term.range.end <= fetch_info.range.end`)
+2. Download the xorb data from the entry's URL, sending the HTTP `Range: bytes={url_range.start}-{url_range.end}` header so that only the chunk data region is fetched (omitting `Range` can return the trailing `CasObjectInfo` footer)
 
-Multiple terms may reference the same xorb; implementations SHOULD avoid redundant downloads.
+Multiple terms may reference the same xorb or fall within the same `fetch_info` entry; implementations SHOULD avoid redundant downloads.
 
 ## Step 4: Extract Chunks
 
 For each downloaded xorb range:
 
-1. Parse chunk headers sequentially
+1. Parse chunk headers sequentially starting from chunk index `fetch_info.range.start`
 2. Decompress chunk data according to compression type
-3. Extract chunks for the term's index range
+3. Extract chunks for the term's relative index range `[term.range.start - fetch_info.range.start, term.range.end - fetch_info.range.start)`
 
 ## Step 5: Assemble File
 
 1. For the first term, skip `offset_into_first_range` bytes
 2. Concatenate extracted chunks in term order
-3. For range queries, truncate to requested length
+3. For range queries, truncate if the output exceeds the requested length
 4. Write to output file or buffer
 
 ## Caching Recommendations
@@ -1307,7 +1324,7 @@ For each downloaded xorb range:
 See {{caching-considerations}} for comprehensive caching guidance.
 Key recommendations:
 
-- Cache decompressed chunks by hash for reuse across files and sessions
+- Cache decompressed chunks (keyed by xorb hash and chunk range, or by chunk hash when known) for reuse across files and sessions
 - Avoid caching reconstruction API responses (pre-signed URLs expire quickly)
 - Cache shard metadata for local deduplication during uploads
 
@@ -1329,7 +1346,7 @@ This section provides guidance for implementers on caching strategies and consid
 Objects in XET are identified by cryptographic hashes of their content.
 This content-addressable design provides a fundamental property: content at a given hash never changes.
 A xorb with hash H will always contain the same decompressed chunks in the same order, and a chunk with hash C will always decompress to the same data.
-The serialized bytes of a xorb can vary in ignored footer fields such as the uniqueness nonce.
+The serialized bytes of a xorb can vary due to compression choices or ignored footer fields such as the uniqueness nonce.
 
 This immutability enables aggressive caching:
 
@@ -1342,12 +1359,12 @@ The only time-sensitive elements are authentication tokens and pre-signed URLs, 
 ## Client-Side Chunk Caching
 
 Implementations SHOULD cache decompressed chunk data to avoid redundant decompression and network requests.
-The chunk hash provides a natural cache key.
 
 ### Cache Key Design
 
-Chunk caches SHOULD use the chunk hash (32 bytes or its string representation) as the cache key.
-Since hashes uniquely identify content, there is no risk of cache collisions or stale data.
+Reconstruction responses identify chunks by `(xorb_hash, chunk_range)` rather than by individual chunk hashes, so download caches typically key entries by xorb hash and chunk index range.
+When chunk hashes are available (for example, after verifying downloaded chunks), the 32-byte chunk hash can also serve as a cache key.
+Since xorb and chunk hashes uniquely identify immutable content, there is no risk of cache collisions or stale data.
 
 ### Cache Granularity
 
@@ -1357,7 +1374,7 @@ Implementations MAY cache at different granularities:
 - Chunk ranges: Coarser-grained, reduces metadata overhead
 - Complete xorbs: Simplest, but may cache unused chunks
 
-For most workloads, caching individual chunks by hash provides the best balance of storage efficiency and hit rate.
+For most workloads, caching chunk ranges by xorb hash and index range (or individual chunks when chunk hashes are available) provides the best balance of storage efficiency and hit rate.
 
 ### Eviction Strategies
 
@@ -1639,7 +1656,7 @@ Response headers:
 Retrieves reconstruction information for downloading a file.
 
 ~~~
-GET /api/v1/reconstructions/{file_hash}
+GET /v1/reconstructions/{file_hash}
 ~~~
 
 Path parameters:
@@ -1648,7 +1665,7 @@ Path parameters:
 
 Optional request headers:
 
-- `Range: bytes={start}-{end}`: Request reconstruction for a specific byte range
+- `Range: bytes={start}-{end}`: Request reconstruction for a specific byte range (end inclusive, per standard HTTP `Range` semantics)
 
 Response (`200 OK`):
 
@@ -1701,6 +1718,7 @@ Error responses:
 
 - `400 Bad Request`: Invalid file hash format
 - `401 Unauthorized`: Missing or invalid token
+- `403 Forbidden`: Insufficient permissions for the requested file
 - `404 Not Found`: File does not exist
 - `416 Range Not Satisfiable`: Invalid byte range
 
@@ -1709,7 +1727,7 @@ Error responses:
 Checks if a chunk exists in the global deduplication index.
 
 ~~~
-GET /api/v1/chunks/{namespace}/{chunk_hash}
+GET /v1/chunks/{namespace}/{chunk_hash}
 ~~~
 
 Path parameters:
@@ -1724,12 +1742,17 @@ Chunk hashes in the response are protected with a keyed hash (see {{global-dedup
 
 Response (`404 Not Found`): Chunk is not tracked by global deduplication.
 
+Error responses:
+
+- `400 Bad Request`: Invalid chunk hash format
+- `401 Unauthorized`: Missing or invalid token
+
 ## Upload Xorb
 
 Uploads a serialized xorb to storage.
 
 ~~~
-POST /api/v1/xorbs/{namespace}/{xorb_hash}
+POST /v1/xorbs/{namespace}/{xorb_hash}
 Content-Type: application/octet-stream
 ~~~
 
@@ -1738,7 +1761,7 @@ Path parameters:
 - `namespace`: Storage namespace (e.g., `default`)
 - `xorb_hash`: Xorb hash as hex string (see {{hash-string-format}})
 
-Request body: Serialized xorb binary (see {{xorb-format}})
+Request body: Serialized xorb binary without footer (see {{xorb-format}})
 
 Response (`200 OK`):
 
@@ -1761,11 +1784,11 @@ Error responses:
 Uploads a shard to register files in the system.
 
 ~~~
-POST /api/v1/shards
+POST /v1/shards
 Content-Type: application/octet-stream
 ~~~
 
-Request body: Serialized shard without footer (see {{shard-format}})
+Request body: Serialized shard without lookup tables and footer (see {{shard-format}})
 
 Response (`200 OK`):
 
@@ -1779,6 +1802,8 @@ Result values:
 
 - `0`: Shard already exists
 - `1`: Shard was registered
+
+Servers MAY also include an optional `shard_hash` string field containing the hex hash under which the server stored the shard.
 
 Error responses:
 
