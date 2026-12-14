@@ -10,23 +10,23 @@
        This document specifies XET, a content-addressable storage (CAS) protocol designed for efficient storage and transfer of large files with chunk-level deduplication. 
        XET uses content-defined chunking to split files into variable-sized chunks, aggregates chunks into containers called xorbs, and enables deduplication across files and repositories through cryptographic hashing. 
     " name="description">
-<meta content="xml2rfc 3.34.0" name="generator">
+<meta content="xml2rfc 3.35.0" name="generator">
 <meta content="Internet-Draft" name="keyword">
 <meta content="draft-denis-xet-latest" name="ietf.draft">
 <!-- Generator version information:
-  xml2rfc 3.34.0
-    Python 3.14.7
-    ConfigArgParse 1.7.5
+  xml2rfc 3.35.0
+    Python 3.14.10
+    ConfigArgParse 1.10.2
     google-i18n-address 3.1.1
     intervaltree 3.2.1
     Jinja2 3.1.6
-    lxml 6.1.1
+    lxml 6.2.1
     natsort 8.4.0
-    platformdirs 4.11.7
+    platformdirs 4.14.9
     pycountry 24.6.1
-    PyYAML 6.0.3
-    requests 2.33.1
-    wcwidth 0.8.3
+    PyYAML 6.0.4
+    requests 2.34.2
+    wcwidth 0.9.6
 -->
 <link href="draft-denis-xet.xml" rel="alternate" type="application/rfc+xml">
 <link href="#copyright" rel="license">
@@ -1027,7 +1027,7 @@ svg {
   & :is([stroke="white"], [stroke^="#fff"]) {
     stroke: var(--background-color);
   }
-  & :is([fill="black"], [fill^="#000"], :not([fill])) {
+  & :is([fill="black"], [fill^="#000"], :not([fill], [fill] *)) {
     fill: var(--text-color);
   }
   & :is([fill="white"], [fill^="#fff"]) {
@@ -1042,11 +1042,11 @@ svg {
 <thead><tr>
 <td class="left">Internet-Draft</td>
 <td class="center">XET</td>
-<td class="right">September 2026</td>
+<td class="right">December 2026</td>
 </tr></thead>
 <tfoot><tr>
 <td class="left">Denis</td>
-<td class="center">Expires 18 March 2027</td>
+<td class="center">Expires 17 June 2027</td>
 <td class="right">[Page]</td>
 </tr></tfoot>
 </table>
@@ -1059,12 +1059,12 @@ svg {
 <dd class="internet-draft">draft-denis-xet-latest</dd>
 <dt class="label-published">Published:</dt>
 <dd class="published">
-<time datetime="2026-09-14" class="published">14 September 2026</time>
+<time datetime="2026-12-14" class="published">14 December 2026</time>
     </dd>
 <dt class="label-intended-status">Intended Status:</dt>
 <dd class="intended-status">Informational</dd>
 <dt class="label-expires">Expires:</dt>
-<dd class="expires"><time datetime="2027-03-18">18 March 2027</time></dd>
+<dd class="expires"><time datetime="2027-06-17">17 June 2027</time></dd>
 <dt class="label-authors">Author:</dt>
 <dd class="authors">
 <div class="author">
@@ -1107,7 +1107,7 @@ svg {
         time. It is inappropriate to use Internet-Drafts as reference
         material or to cite them other than as "work in progress."<a href="#section-boilerplate.1-3" class="pilcrow">¶</a></p>
 <p id="section-boilerplate.1-4">
-        This Internet-Draft will expire on 18 March 2027.<a href="#section-boilerplate.1-4" class="pilcrow">¶</a></p>
+        This Internet-Draft will expire on 17 June 2027.<a href="#section-boilerplate.1-4" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="copyright">
@@ -1656,7 +1656,7 @@ By using content-defined chunking with a rolling hash algorithm, XET creates sta
 <p id="section-1-4">The protocol is designed around several key principles:<a href="#section-1-4" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-1-5.1">
-          <p id="section-1-5.1.1">Determinism: Given the same input data, any conforming implementation <span class="bcp14">MUST</span> produce identical chunks, hashes, and serialized formats, ensuring interoperability.<a href="#section-1-5.1.1" class="pilcrow">¶</a></p>
+          <p id="section-1-5.1.1">Determinism: Given the same input data, any conforming implementation <span class="bcp14">MUST</span> produce identical chunks and hashes, and interoperable serialized formats.<a href="#section-1-5.1.1" class="pilcrow">¶</a></p>
 </li>
         <li class="normal" id="section-1-5.2">
           <p id="section-1-5.2.1">Content Addressing: All objects (chunks, xorbs, files) are identified by cryptographic hashes of their content, enabling integrity verification and natural deduplication.<a href="#section-1-5.2.1" class="pilcrow">¶</a></p>
@@ -2053,7 +2053,7 @@ function chunk_file(data):
             <p id="section-5.4-2.4.1">The final chunk <span class="bcp14">MAY</span> be smaller than <code>MIN_CHUNK_SIZE</code> if it represents the end of the file.<a href="#section-5.4-2.4.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-5.4-2.5">
-            <p id="section-5.4-2.5.1">Files smaller than <code>MIN_CHUNK_SIZE</code> produce a single chunk.<a href="#section-5.4-2.5.1" class="pilcrow">¶</a></p>
+            <p id="section-5.4-2.5.1">Non-empty files smaller than <code>MIN_CHUNK_SIZE</code> produce a single chunk; empty files produce zero chunks.<a href="#section-5.4-2.5.1" class="pilcrow">¶</a></p>
 </li>
         </ol>
 </section>
@@ -2088,7 +2088,8 @@ For the <code>XET-BLAKE3-GEARHASH-LZ4</code> suite, this requires:<a href="#sect
 <a href="#section-5.6" class="section-number selfRef">5.6. </a><a href="#name-performance-optimization" class="section-name selfRef">Performance Optimization</a>
         </h3>
 <p id="section-5.6-1">Implementations <span class="bcp14">MAY</span> skip boundary checks until <code>chunk_size</code> reaches <code>MIN_CHUNK_SIZE</code>, since boundaries are forbidden before that point.<a href="#section-5.6-1" class="pilcrow">¶</a></p>
-<p id="section-5.6-2">They <span class="bcp14">MUST</span> still update the rolling hash for every byte; skipping hash updates would change <code>h</code> and therefore alter boundary placement, violating determinism.<a href="#section-5.6-2" class="pilcrow">¶</a></p>
+<p id="section-5.6-2">Because <code>Gearhash</code> updates <code>h</code> with a 1-bit left shift and 64-bit wrapping arithmetic, the hash state depends only on the most recent 64 bytes.
+Implementations <span class="bcp14">MAY</span> skip rolling hash updates for up to the first <code>MIN_CHUNK_SIZE - 64</code> bytes of a chunk, provided at least 64 bytes are processed before checking for a boundary at <code>MIN_CHUNK_SIZE</code> so that boundary placement remains identical.<a href="#section-5.6-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -2171,7 +2172,7 @@ INTERNAL_NODE_KEY = {
               <p id="section-6.2.1-7.2.1"><code>{size}</code> is the decimal representation of the child’s byte size<a href="#section-6.2.1-7.2.1" class="pilcrow">¶</a></p>
 </li>
             <li class="normal" id="section-6.2.1-7.3">
-              <p id="section-6.2.1-7.3.1">Lines are separated by newline characters (<code>\n</code>)<a href="#section-6.2.1-7.3.1" class="pilcrow">¶</a></p>
+              <p id="section-6.2.1-7.3.1">Each line is terminated by a newline character (<code>\n</code>)<a href="#section-6.2.1-7.3.1" class="pilcrow">¶</a></p>
 </li>
           </ul>
 </section>
@@ -2191,7 +2192,6 @@ This algorithm iteratively collapses a list of (hash, size) pairs until a single
 <div class="alignLeft art-text artwork" id="section-6.2.2.1-1">
 <pre>
 MEAN_BRANCHING_FACTOR = 4
-MIN_CHILDREN = 2
 MAX_CHILDREN = 2 * MEAN_BRANCHING_FACTOR + 1  # 9
 </pre><a href="#section-6.2.2.1-1" class="pilcrow">¶</a>
 </div>
@@ -2215,8 +2215,7 @@ A cut point occurs when:<a href="#section-6.2.2.2-1" class="pilcrow">¶</a></p>
                 <p id="section-6.2.2.2-2.3.1">The end of the input list is reached<a href="#section-6.2.2.2-2.3.1" class="pilcrow">¶</a></p>
 </li>
             </ol>
-<p id="section-6.2.2.2-3">Note: When the input has 2 or fewer hashes, all are merged together.
-This ensures each internal node has at least 2 children.<a href="#section-6.2.2.2-3" class="pilcrow">¶</a></p>
+<p id="section-6.2.2.2-3">Note: When the remaining input has 2 or fewer hashes, all remaining entries are merged together, which can produce a 1-child internal node for a single trailing entry at the end of a level.<a href="#section-6.2.2.2-3" class="pilcrow">¶</a></p>
 <div class="lang-pseudocode sourcecode" id="section-6.2.2.2-4">
 <pre>
 function next_merge_cut(hashes):
@@ -2546,7 +2545,8 @@ When collecting chunks:<a href="#section-7.1-2" class="pilcrow">¶</a></p>
 </pre><a href="#section-7.2-2" class="pilcrow">¶</a>
 </div>
 <p id="section-7.2-3">The final 4-byte little-endian integer stores the length of the <code>CasObjectInfo</code> block immediately preceding it (the length does not include the 4-byte length field itself).<a href="#section-7.2-3" class="pilcrow">¶</a></p>
-<p id="section-7.2-4">The chunk data region consists of consecutive chunk entries, each containing an 8-byte header followed by the compressed chunk data.<a href="#section-7.2-4" class="pilcrow">¶</a></p>
+<p id="section-7.2-4">When uploading xorbs, clients <span class="bcp14">SHOULD</span> omit the <code>CasObjectInfo</code> footer and 4-byte length trailer (sending only the chunk data region); servers reconstruct and append the footer before storage.<a href="#section-7.2-4" class="pilcrow">¶</a></p>
+<p id="section-7.2-5">The chunk data region consists of consecutive chunk entries, each containing an 8-byte header followed by the compressed chunk data.<a href="#section-7.2-5" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="chunk-header-format">
@@ -2606,10 +2606,10 @@ Given the maximum chunk size of 128 KiB, this provides ample range.<a href="#sec
 <p id="section-7.3.2-2">Implementations <span class="bcp14">MUST</span> validate size fields before allocating buffers or invoking decompression:<a href="#section-7.3.2-2" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-7.3.2-3.1">
-              <p id="section-7.3.2-3.1.1"><code>uncompressed_size</code> <span class="bcp14">MUST</span> be greater than zero and <span class="bcp14">MUST NOT</span> exceed <code>MAX_CHUNK_SIZE</code> (128 KiB). Chunks that declare larger sizes <span class="bcp14">MUST</span> be rejected and the containing xorb considered invalid.<a href="#section-7.3.2-3.1.1" class="pilcrow">¶</a></p>
+              <p id="section-7.3.2-3.1.1"><code>uncompressed_size</code> <span class="bcp14">MUST NOT</span> exceed <code>MAX_CHUNK_SIZE</code> (128 KiB). Chunks that declare larger sizes <span class="bcp14">MUST</span> be rejected and the containing xorb considered invalid.<a href="#section-7.3.2-3.1.1" class="pilcrow">¶</a></p>
 </li>
             <li class="normal" id="section-7.3.2-3.2">
-              <p id="section-7.3.2-3.2.1"><code>compressed_size</code> <span class="bcp14">MUST</span> be greater than zero and <span class="bcp14">MUST NOT</span> exceed the lesser of <code>MAX_CHUNK_SIZE</code> and the remaining bytes in the serialized xorb payload. Oversize or truncated compressed payloads <span class="bcp14">MUST</span> cause the xorb to be rejected.<a href="#section-7.3.2-3.2.1" class="pilcrow">¶</a></p>
+              <p id="section-7.3.2-3.2.1"><code>compressed_size</code> <span class="bcp14">MUST NOT</span> exceed the lesser of <code>2 * MAX_CHUNK_SIZE</code> (256 KiB) and the remaining bytes in the serialized xorb payload. Oversize or truncated compressed payloads <span class="bcp14">MUST</span> cause the xorb to be rejected.<a href="#section-7.3.2-3.2.1" class="pilcrow">¶</a></p>
 </li>
           </ul>
 </section>
@@ -2693,7 +2693,7 @@ This is the default compression scheme for most data.<a href="#section-7.4.2-1" 
               <p id="section-7.4.3-2.1.1">Byte Grouping Phase: Reorganize bytes by position within 4-byte groups<a href="#section-7.4.3-2.1.1" class="pilcrow">¶</a></p>
 </li>
             <li id="section-7.4.3-2.2">
-              <p id="section-7.4.3-2.2.1"><code>LZ4</code> Compression: Apply <code>LZ4</code> to the reorganized data<a href="#section-7.4.3-2.2.1" class="pilcrow">¶</a></p>
+              <p id="section-7.4.3-2.2.1"><code>LZ4</code> Compression: Apply <code>LZ4</code> Frame format compression to the reorganized data<a href="#section-7.4.3-2.2.1" class="pilcrow">¶</a></p>
 </li>
           </ol>
 <p id="section-7.4.3-3">Byte grouping transformation:<a href="#section-7.4.3-3" class="pilcrow">¶</a></p>
@@ -2777,7 +2777,7 @@ Implementations <span class="bcp14">MUST</span> serialize fields in this exact o
               <p id="section-7.5.1-1.1.1">Ident: <code>"XETBLOB"</code> (7 ASCII bytes)<a href="#section-7.5.1-1.1.1" class="pilcrow">¶</a></p>
 </li>
             <li class="normal" id="section-7.5.1-1.2">
-              <p id="section-7.5.1-1.2.1">Version: 8-bit unsigned, <span class="bcp14">MUST</span> be <code>1</code><a href="#section-7.5.1-1.2.1" class="pilcrow">¶</a></p>
+              <p id="section-7.5.1-1.2.1">Version: 8-bit unsigned; <span class="bcp14">MUST</span> be <code>1</code> when written (readers <span class="bcp14">MAY</span> also accept legacy version <code>0</code> xorbs)<a href="#section-7.5.1-1.2.1" class="pilcrow">¶</a></p>
 </li>
             <li class="normal" id="section-7.5.1-1.3">
               <p id="section-7.5.1-1.3.1">Xorb hash: 32-byte Merkle hash from <a href="#xorb-hashes" class="auto internal xref">Section 6.2</a><a href="#section-7.5.1-1.3.1" class="pilcrow">¶</a></p>
@@ -2849,7 +2849,7 @@ Each value is the end offset of the corresponding chunk in the concatenated unco
               <p id="section-7.5.4-1.3.1">Boundary section offset from end: 32-bit unsigned byte offset from the end of the footer to the start of the boundary section<a href="#section-7.5.4-1.3.1" class="pilcrow">¶</a></p>
 </li>
             <li class="normal" id="section-7.5.4-1.4">
-              <p id="section-7.5.4-1.4.1">Footer buffer: 16 bytes. The first 4 bytes <span class="bcp14">MAY</span> contain a uniqueness nonce and <span class="bcp14">MUST</span> be ignored by readers. The remaining 12 bytes are reserved and <span class="bcp14">MUST</span> be zero.<a href="#section-7.5.4-1.4.1" class="pilcrow">¶</a></p>
+              <p id="section-7.5.4-1.4.1">Footer buffer: 16 bytes. The first 4 bytes <span class="bcp14">MAY</span> contain a uniqueness nonce and <span class="bcp14">MUST</span> be ignored by readers. The remaining 12 bytes are reserved, <span class="bcp14">MUST</span> be zero when written, and <span class="bcp14">MUST</span> be ignored by readers.<a href="#section-7.5.4-1.4.1" class="pilcrow">¶</a></p>
 </li>
           </ul>
 <p id="section-7.5.4-2">The 4-byte length trailer that follows the footer stores <code>info_length</code> (little-endian 32-bit unsigned) for the <code>CasObjectInfo</code> block only.
@@ -2926,9 +2926,10 @@ This length field is not counted inside the footer itself.<a href="#section-7.5.
             <p id="section-8.3-2.2.1">The <code>offset_into_first_range</code> field indicates bytes to skip in the first term.<a href="#section-8.3-2.2.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-8.3-2.3">
-            <p id="section-8.3-2.3.1">The client <span class="bcp14">MUST</span> truncate output to match the requested range length.<a href="#section-8.3-2.3.1" class="pilcrow">¶</a></p>
+            <p id="section-8.3-2.3.1">If the reconstructed output after skipping <code>offset_into_first_range</code> exceeds the requested range length, the client <span class="bcp14">MUST</span> truncate output to the requested length (ranges extending past end of file return only the available bytes).<a href="#section-8.3-2.3.1" class="pilcrow">¶</a></p>
 </li>
         </ol>
+<p id="section-8.3-3">For an empty (zero-byte) file, a full-file query or a range starting at offset <code>0</code> returns an empty <code>terms</code> list with <code>offset_into_first_range</code> set to <code>0</code>; a range with a non-zero start offset returns <code>416 Range Not Satisfiable</code>.<a href="#section-8.3-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -2963,6 +2964,9 @@ Shards serve two purposes:<a href="#section-9-1" class="pilcrow">¶</a></p>
 +--------------------------------------------------------+
 |                    CAS Info Section                    |
 |              (variable, ends with bookend)             |
++--------------------------------------------------------+
+|                Lookup Tables (variable)                |
+|            (optional; omitted for upload API)          |
 +--------------------------------------------------------+
 |                   Footer (200 bytes)                   |
 |                (omitted for upload API)                |
@@ -3110,8 +3114,15 @@ Offset  Size  Field
                 <td class="text-left" rowspan="1" colspan="1">
                   <code>FileMetadataExt</code> present at end</td>
               </tr>
+              <tr>
+                <td class="text-left" rowspan="1" colspan="1">0-29</td>
+                <td class="text-left" rowspan="1" colspan="1">Reserved</td>
+                <td class="text-left" rowspan="1" colspan="1">
+                  <span class="bcp14">MUST</span> be zero</td>
+              </tr>
             </tbody>
           </table>
+<p id="section-9.4.2-4">Within a shard, all file blocks <span class="bcp14">MUST</span> consistently either set <code>WITH_VERIFICATION</code> or omit it.<a href="#section-9.4.2-4" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="filedatasequenceentry">
@@ -3165,6 +3176,7 @@ Offset  Size  Field
 32      16    Reserved (zeros)
 </pre><a href="#section-9.4.5-2" class="pilcrow">¶</a>
 </div>
+<p id="section-9.4.5-3">The SHA-256 digest is stored in XET’s internal hash byte order rather than raw big-endian digest order: each 8-byte segment of the standard 32-byte SHA-256 digest is byte-reversed (equivalently, <code>string_to_hash(sha256_hex)</code> as defined in <a href="#hash-string-format" class="auto internal xref">Section 6.5</a>), so that <code>hash_to_string</code> reproduces the standard hexadecimal SHA-256 digest.<a href="#section-9.4.5-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="bookend-entry">
@@ -3224,6 +3236,7 @@ Offset  Size  Field
 44      4     Num Bytes on Disk (32-bit unsigned, serialized xorb size)
 </pre><a href="#section-9.5.2-1" class="pilcrow">¶</a>
 </div>
+<p id="section-9.5.2-2"><code>Num Bytes on Disk</code> <span class="bcp14">MAY</span> be set to <code>0</code> when the serialized xorb size is not specified.<a href="#section-9.5.2-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="caschunksequenceentry">
@@ -3271,7 +3284,7 @@ Chunk 2: unpacked_segment_bytes = 500
          byte_range_start = 3000
 </pre><a href="#section-9.5.3.1-4" class="pilcrow">¶</a>
 </div>
-<p id="section-9.5.3.1-5">This field enables efficient seeking within a xorb without decompressing all preceding chunks.<a href="#section-9.5.3.1-5" class="pilcrow">¶</a></p>
+<p id="section-9.5.3.1-5">This field records each chunk’s starting position within the uncompressed xorb stream.<a href="#section-9.5.3.1-5" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="chunk-flags">
@@ -3324,7 +3337,8 @@ Chunk 2: unpacked_segment_bytes = 500
 <a href="#section-9.6" class="section-number selfRef">9.6. </a><a href="#name-footer" class="section-name selfRef">Footer</a>
         </h3>
 <p id="section-9.6-1">The footer is 200 bytes at the end of the shard.
-It is <span class="bcp14">REQUIRED</span> for stored shards but <span class="bcp14">MUST</span> be omitted when uploading shards via the upload API.<a href="#section-9.6-1" class="pilcrow">¶</a></p>
+It is <span class="bcp14">REQUIRED</span> for stored shards.
+When uploading shards via the upload API, clients <span class="bcp14">SHOULD</span> omit the lookup tables and footer (setting <code>footer_size</code> in the header to <code>0</code>), and servers <span class="bcp14">MUST</span> ignore any trailing lookup tables or footer if present.<a href="#section-9.6-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-text artwork" id="section-9.6-2">
 <pre>
 Offset  Size  Field
@@ -3348,13 +3362,16 @@ Offset  Size  Field
 192     8     Footer Offset (64-bit unsigned)
 </pre><a href="#section-9.6-2" class="pilcrow">¶</a>
 </div>
-<p id="section-9.6-3">Total size: 200 bytes<a href="#section-9.6-3" class="pilcrow">¶</a></p>
+<p id="section-9.6-3">Total size: 200 bytes.
+<code>Shard Creation Timestamp</code> <span class="bcp14">MAY</span> be <code>0</code> when omitted for content-addressed determinism; <code>Shard Key Expiry</code> <span class="bcp14">MAY</span> be <code>0</code> or <code>2^64 - 1</code> when no expiry applies.<a href="#section-9.6-3" class="pilcrow">¶</a></p>
 <div id="lookup-tables">
 <section id="section-9.6.1">
           <h4 id="name-lookup-tables">
 <a href="#section-9.6.1" class="section-number selfRef">9.6.1. </a><a href="#name-lookup-tables" class="section-name selfRef">Lookup Tables</a>
           </h4>
-<p id="section-9.6.1-1">Between the CAS info section and the footer, stored shards include lookup tables for efficient searching:<a href="#section-9.6.1-1" class="pilcrow">¶</a></p>
+<p id="section-9.6.1-1">Between the CAS info section and the footer, stored shards <span class="bcp14">MAY</span> include lookup tables for efficient searching.
+Any lookup table <span class="bcp14">MAY</span> be omitted by setting its entry count to <code>0</code> (with its offset set to the byte position where that table would start; if all lookup tables are omitted, all three offsets equal <code>footer_offset</code>).<a href="#section-9.6.1-1" class="pilcrow">¶</a></p>
+<p id="section-9.6.1-2">Each lookup table stores a 64-bit truncated hash computed as the first 8 raw bytes of the hash interpreted as a little-endian unsigned integer, and entries are sorted in ascending numeric order of that truncated hash for binary search.<a href="#section-9.6.1-2" class="pilcrow">¶</a></p>
 <div id="file-lookup-table">
 <section id="section-9.6.1.1">
             <h5 id="name-file-lookup-table">
@@ -3370,7 +3387,7 @@ Offset  Size  Field
 8       4     File Info Entry Index (32-bit unsigned)
 </pre><a href="#section-9.6.1.1-2" class="pilcrow">¶</a>
 </div>
-<p id="section-9.6.1.1-3">Entries are sorted by truncated hash for binary search.<a href="#section-9.6.1.1-3" class="pilcrow">¶</a></p>
+<p id="section-9.6.1.1-3"><code>File Info Entry Index</code> is in units of 48-byte records from <code>file_info_offset</code> (the file block starts at byte offset <code>file_info_offset + 48 * index</code>).<a href="#section-9.6.1.1-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="cas-lookup-table">
@@ -3388,7 +3405,7 @@ Offset  Size  Field
 8       4     CAS Info Entry Index (32-bit unsigned)
 </pre><a href="#section-9.6.1.2-2" class="pilcrow">¶</a>
 </div>
-<p id="section-9.6.1.2-3">Entries are sorted by truncated hash for binary search.<a href="#section-9.6.1.2-3" class="pilcrow">¶</a></p>
+<p id="section-9.6.1.2-3"><code>CAS Info Entry Index</code> is in units of 48-byte records from <code>cas_info_offset</code> (the <code>CASChunkSequenceHeader</code> starts at byte offset <code>cas_info_offset + 48 * index</code>).<a href="#section-9.6.1.2-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="chunk-lookup-table">
@@ -3407,7 +3424,7 @@ Offset  Size  Field
 12      4     Chunk Index within CAS (32-bit unsigned)
 </pre><a href="#section-9.6.1.3-2" class="pilcrow">¶</a>
 </div>
-<p id="section-9.6.1.3-3">Entries are sorted by truncated hash for binary search.
+<p id="section-9.6.1.3-3"><code>CAS Entry Index</code> is the 48-byte record index of the containing <code>CASChunkSequenceHeader</code> from <code>cas_info_offset</code>, and <code>Chunk Index within CAS</code> is the 0-based chunk index within that CAS block (so the <code>CASChunkSequenceEntry</code> starts at byte offset <code>cas_info_offset + 48 * (cas_entry_index + 1 + chunk_index)</code>).
 When keyed hash protection is enabled, the truncated hash is computed from the keyed chunk hash, not the original.<a href="#section-9.6.1.3-3" class="pilcrow">¶</a></p>
 </section>
 </div>
@@ -3418,11 +3435,11 @@ When keyed hash protection is enabled, the truncated hash is computed from the k
           <h4 id="name-chunk-hash-key-usage">
 <a href="#section-9.6.2" class="section-number selfRef">9.6.2. </a><a href="#name-chunk-hash-key-usage" class="section-name selfRef">Chunk Hash Key Usage</a>
           </h4>
-<p id="section-9.6.2-1">In global deduplication responses, chunk hashes in the CAS info section are protected with a keyed hash.
-Clients <span class="bcp14">MUST</span>:<a href="#section-9.6.2-1" class="pilcrow">¶</a></p>
+<p id="section-9.6.2-1">In global deduplication responses, chunk hashes in the CAS info section are protected with a keyed hash when <code>footer.chunk_hash_key</code> is non-zero.
+In that case, clients <span class="bcp14">MUST</span>:<a href="#section-9.6.2-1" class="pilcrow">¶</a></p>
 <ol start="1" type="1" class="normal type-1" id="section-9.6.2-2">
 <li id="section-9.6.2-2.1">
-              <p id="section-9.6.2-2.1.1">Compute <code>keyed_hash(footer.chunk_hash_key, their_chunk_hash)</code> for each local chunk<a href="#section-9.6.2-2.1.1" class="pilcrow">¶</a></p>
+              <p id="section-9.6.2-2.1.1">Compute the suite’s keyed hash (<code>blake3_keyed_hash(footer.chunk_hash_key, their_chunk_hash)</code> for <code>XET-BLAKE3-GEARHASH-LZ4</code>) over the raw 32-byte chunk hash for each local chunk<a href="#section-9.6.2-2.1.1" class="pilcrow">¶</a></p>
 </li>
             <li id="section-9.6.2-2.2">
               <p id="section-9.6.2-2.2.1">Search for matches in the shard’s CAS info section using the keyed hashes<a href="#section-9.6.2-2.2.1" class="pilcrow">¶</a></p>
@@ -3628,7 +3645,7 @@ Implementations <span class="bcp14">SHOULD</span>:<a href="#section-10.4-1" clas
 <p id="section-11.4-1">For each new xorb:<a href="#section-11.4-1" class="pilcrow">¶</a></p>
 <ol start="1" type="1" class="normal type-1" id="section-11.4-2">
 <li id="section-11.4-2.1">
-            <p id="section-11.4-2.1.1">Serialize using the format in <a href="#xorb-format" class="auto internal xref">Section 7</a><a href="#section-11.4-2.1.1" class="pilcrow">¶</a></p>
+            <p id="section-11.4-2.1.1">Serialize using the format in <a href="#xorb-format" class="auto internal xref">Section 7</a> (omitting the <code>CasObjectInfo</code> footer and 4-byte length trailer)<a href="#section-11.4-2.1.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-11.4-2.2">
             <p id="section-11.4-2.2.1">Upload to the CAS server<a href="#section-11.4-2.2.1" class="pilcrow">¶</a></p>
@@ -3672,7 +3689,7 @@ Implementations <span class="bcp14">SHOULD</span>:<a href="#section-10.4-1" clas
         </h3>
 <ol start="1" type="1" class="normal type-1" id="section-11.6-1">
 <li id="section-11.6-1.1">
-            <p id="section-11.6-1.1.1">Serialize the shard without footer<a href="#section-11.6-1.1.1" class="pilcrow">¶</a></p>
+            <p id="section-11.6-1.1.1">Serialize the shard without lookup tables and footer (with <code>footer_size</code> set to <code>0</code>)<a href="#section-11.6-1.1.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-11.6-1.2">
             <p id="section-11.6-1.2.1">Upload to the CAS server<a href="#section-11.6-1.2.1" class="pilcrow">¶</a></p>
@@ -3694,7 +3711,7 @@ Implementations <span class="bcp14">SHOULD</span>:<a href="#section-10.4-1" clas
             <p id="section-11.7-2.1.1">All xorbs referenced by a shard <span class="bcp14">MUST</span> be uploaded before the shard<a href="#section-11.7-2.1.1" class="pilcrow">¶</a></p>
 </li>
           <li class="normal" id="section-11.7-2.2">
-            <p id="section-11.7-2.2.1">Chunk computation for a file must complete before xorb formation<a href="#section-11.7-2.2.1" class="pilcrow">¶</a></p>
+            <p id="section-11.7-2.2.1">Chunk computation for a file must complete before computing its file hash and forming the shard<a href="#section-11.7-2.2.1" class="pilcrow">¶</a></p>
 </li>
           <li class="normal" id="section-11.7-2.3">
             <p id="section-11.7-2.3.1">Xorb hash computation must complete before shard formation<a href="#section-11.7-2.3.1" class="pilcrow">¶</a></p>
@@ -3758,16 +3775,13 @@ For partial downloads (range queries), specify the desired byte range.<a href="#
 <p id="section-12.3-1">For each term:<a href="#section-12.3-1" class="pilcrow">¶</a></p>
 <ol start="1" type="1" class="normal type-1" id="section-12.3-2">
 <li id="section-12.3-2.1">
-            <p id="section-12.3-2.1.1">Identify the xorb and byte range needed for the term’s chunk range<a href="#section-12.3-2.1.1" class="pilcrow">¶</a></p>
+            <p id="section-12.3-2.1.1">Find the <code>fetch_info</code> entry for the term’s xorb hash whose chunk <code>range</code> contains <code>term.range</code> (<code>fetch_info.range.start &lt;= term.range.start</code> and <code>term.range.end &lt;= fetch_info.range.end</code>)<a href="#section-12.3-2.1.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-12.3-2.2">
-            <p id="section-12.3-2.2.1">Download the xorb data from the provided URL<a href="#section-12.3-2.2.1" class="pilcrow">¶</a></p>
-</li>
-          <li id="section-12.3-2.3">
-            <p id="section-12.3-2.3.1">Use HTTP range requests when only a portion of the xorb is needed<a href="#section-12.3-2.3.1" class="pilcrow">¶</a></p>
+            <p id="section-12.3-2.2.1">Download the xorb data from the entry’s URL, sending the HTTP <code>Range: bytes={url_range.start}-{url_range.end}</code> header so that only the chunk data region is fetched (omitting <code>Range</code> can return the trailing <code>CasObjectInfo</code> footer)<a href="#section-12.3-2.2.1" class="pilcrow">¶</a></p>
 </li>
         </ol>
-<p id="section-12.3-3">Multiple terms may reference the same xorb; implementations <span class="bcp14">SHOULD</span> avoid redundant downloads.<a href="#section-12.3-3" class="pilcrow">¶</a></p>
+<p id="section-12.3-3">Multiple terms may reference the same xorb or fall within the same <code>fetch_info</code> entry; implementations <span class="bcp14">SHOULD</span> avoid redundant downloads.<a href="#section-12.3-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="step-4-extract-chunks">
@@ -3778,13 +3792,13 @@ For partial downloads (range queries), specify the desired byte range.<a href="#
 <p id="section-12.4-1">For each downloaded xorb range:<a href="#section-12.4-1" class="pilcrow">¶</a></p>
 <ol start="1" type="1" class="normal type-1" id="section-12.4-2">
 <li id="section-12.4-2.1">
-            <p id="section-12.4-2.1.1">Parse chunk headers sequentially<a href="#section-12.4-2.1.1" class="pilcrow">¶</a></p>
+            <p id="section-12.4-2.1.1">Parse chunk headers sequentially starting from chunk index <code>fetch_info.range.start</code><a href="#section-12.4-2.1.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-12.4-2.2">
             <p id="section-12.4-2.2.1">Decompress chunk data according to compression type<a href="#section-12.4-2.2.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-12.4-2.3">
-            <p id="section-12.4-2.3.1">Extract chunks for the term’s index range<a href="#section-12.4-2.3.1" class="pilcrow">¶</a></p>
+            <p id="section-12.4-2.3.1">Extract chunks for the term’s relative index range <code>[term.range.start - fetch_info.range.start, term.range.end - fetch_info.range.start)</code><a href="#section-12.4-2.3.1" class="pilcrow">¶</a></p>
 </li>
         </ol>
 </section>
@@ -3802,7 +3816,7 @@ For partial downloads (range queries), specify the desired byte range.<a href="#
             <p id="section-12.5-1.2.1">Concatenate extracted chunks in term order<a href="#section-12.5-1.2.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-12.5-1.3">
-            <p id="section-12.5-1.3.1">For range queries, truncate to requested length<a href="#section-12.5-1.3.1" class="pilcrow">¶</a></p>
+            <p id="section-12.5-1.3.1">For range queries, truncate if the output exceeds the requested length<a href="#section-12.5-1.3.1" class="pilcrow">¶</a></p>
 </li>
           <li id="section-12.5-1.4">
             <p id="section-12.5-1.4.1">Write to output file or buffer<a href="#section-12.5-1.4.1" class="pilcrow">¶</a></p>
@@ -3819,7 +3833,7 @@ For partial downloads (range queries), specify the desired byte range.<a href="#
 Key recommendations:<a href="#section-12.6-1" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-12.6-2.1">
-            <p id="section-12.6-2.1.1">Cache decompressed chunks by hash for reuse across files and sessions<a href="#section-12.6-2.1.1" class="pilcrow">¶</a></p>
+            <p id="section-12.6-2.1.1">Cache decompressed chunks (keyed by xorb hash and chunk range, or by chunk hash when known) for reuse across files and sessions<a href="#section-12.6-2.1.1" class="pilcrow">¶</a></p>
 </li>
           <li class="normal" id="section-12.6-2.2">
             <p id="section-12.6-2.2.1">Avoid caching reconstruction API responses (pre-signed URLs expire quickly)<a href="#section-12.6-2.2.1" class="pilcrow">¶</a></p>
@@ -3866,7 +3880,7 @@ This section provides guidance for implementers on caching strategies and consid
 <p id="section-13.1-1">Objects in XET are identified by cryptographic hashes of their content.
 This content-addressable design provides a fundamental property: content at a given hash never changes.
 A xorb with hash H will always contain the same decompressed chunks in the same order, and a chunk with hash C will always decompress to the same data.
-The serialized bytes of a xorb can vary in ignored footer fields such as the uniqueness nonce.<a href="#section-13.1-1" class="pilcrow">¶</a></p>
+The serialized bytes of a xorb can vary due to compression choices or ignored footer fields such as the uniqueness nonce.<a href="#section-13.1-1" class="pilcrow">¶</a></p>
 <p id="section-13.1-2">This immutability enables aggressive caching:<a href="#section-13.1-2" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-13.1-3.1">
@@ -3887,15 +3901,15 @@ The serialized bytes of a xorb can vary in ignored footer fields such as the uni
         <h3 id="name-client-side-chunk-caching">
 <a href="#section-13.2" class="section-number selfRef">13.2. </a><a href="#name-client-side-chunk-caching" class="section-name selfRef">Client-Side Chunk Caching</a>
         </h3>
-<p id="section-13.2-1">Implementations <span class="bcp14">SHOULD</span> cache decompressed chunk data to avoid redundant decompression and network requests.
-The chunk hash provides a natural cache key.<a href="#section-13.2-1" class="pilcrow">¶</a></p>
+<p id="section-13.2-1">Implementations <span class="bcp14">SHOULD</span> cache decompressed chunk data to avoid redundant decompression and network requests.<a href="#section-13.2-1" class="pilcrow">¶</a></p>
 <div id="cache-key-design">
 <section id="section-13.2.1">
           <h4 id="name-cache-key-design">
 <a href="#section-13.2.1" class="section-number selfRef">13.2.1. </a><a href="#name-cache-key-design" class="section-name selfRef">Cache Key Design</a>
           </h4>
-<p id="section-13.2.1-1">Chunk caches <span class="bcp14">SHOULD</span> use the chunk hash (32 bytes or its string representation) as the cache key.
-Since hashes uniquely identify content, there is no risk of cache collisions or stale data.<a href="#section-13.2.1-1" class="pilcrow">¶</a></p>
+<p id="section-13.2.1-1">Reconstruction responses identify chunks by <code>(xorb_hash, chunk_range)</code> rather than by individual chunk hashes, so download caches typically key entries by xorb hash and chunk index range.
+When chunk hashes are available (for example, after verifying downloaded chunks), the 32-byte chunk hash can also serve as a cache key.
+Since xorb and chunk hashes uniquely identify immutable content, there is no risk of cache collisions or stale data.<a href="#section-13.2.1-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="cache-granularity">
@@ -3915,7 +3929,7 @@ Since hashes uniquely identify content, there is no risk of cache collisions or 
               <p id="section-13.2.2-2.3.1">Complete xorbs: Simplest, but may cache unused chunks<a href="#section-13.2.2-2.3.1" class="pilcrow">¶</a></p>
 </li>
           </ul>
-<p id="section-13.2.2-3">For most workloads, caching individual chunks by hash provides the best balance of storage efficiency and hit rate.<a href="#section-13.2.2-3" class="pilcrow">¶</a></p>
+<p id="section-13.2.2-3">For most workloads, caching chunk ranges by xorb hash and index range (or individual chunks when chunk hashes are available) provides the best balance of storage efficiency and hit rate.<a href="#section-13.2.2-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="eviction-strategies">
@@ -4451,7 +4465,7 @@ Authorization: Bearer &lt;access_token&gt;
 <p id="appendix-A.3-1">Retrieves reconstruction information for downloading a file.<a href="#appendix-A.3-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-text artwork" id="appendix-A.3-2">
 <pre>
-GET /api/v1/reconstructions/{file_hash}
+GET /v1/reconstructions/{file_hash}
 </pre><a href="#appendix-A.3-2" class="pilcrow">¶</a>
 </div>
 <p id="appendix-A.3-3">Path parameters:<a href="#appendix-A.3-3" class="pilcrow">¶</a></p>
@@ -4463,7 +4477,7 @@ GET /api/v1/reconstructions/{file_hash}
 <p id="appendix-A.3-5">Optional request headers:<a href="#appendix-A.3-5" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="appendix-A.3-6.1">
-            <p id="appendix-A.3-6.1.1"><code>Range: bytes={start}-{end}</code>: Request reconstruction for a specific byte range<a href="#appendix-A.3-6.1.1" class="pilcrow">¶</a></p>
+            <p id="appendix-A.3-6.1.1"><code>Range: bytes={start}-{end}</code>: Request reconstruction for a specific byte range (end inclusive, per standard HTTP <code>Range</code> semantics)<a href="#appendix-A.3-6.1.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
 <p id="appendix-A.3-7">Response (<code>200 OK</code>):<a href="#appendix-A.3-7" class="pilcrow">¶</a></p>
@@ -4533,10 +4547,13 @@ GET /api/v1/reconstructions/{file_hash}
             <p id="appendix-A.3-15.2.1"><code>401 Unauthorized</code>: Missing or invalid token<a href="#appendix-A.3-15.2.1" class="pilcrow">¶</a></p>
 </li>
           <li class="normal" id="appendix-A.3-15.3">
-            <p id="appendix-A.3-15.3.1"><code>404 Not Found</code>: File does not exist<a href="#appendix-A.3-15.3.1" class="pilcrow">¶</a></p>
+            <p id="appendix-A.3-15.3.1"><code>403 Forbidden</code>: Insufficient permissions for the requested file<a href="#appendix-A.3-15.3.1" class="pilcrow">¶</a></p>
 </li>
           <li class="normal" id="appendix-A.3-15.4">
-            <p id="appendix-A.3-15.4.1"><code>416 Range Not Satisfiable</code>: Invalid byte range<a href="#appendix-A.3-15.4.1" class="pilcrow">¶</a></p>
+            <p id="appendix-A.3-15.4.1"><code>404 Not Found</code>: File does not exist<a href="#appendix-A.3-15.4.1" class="pilcrow">¶</a></p>
+</li>
+          <li class="normal" id="appendix-A.3-15.5">
+            <p id="appendix-A.3-15.5.1"><code>416 Range Not Satisfiable</code>: Invalid byte range<a href="#appendix-A.3-15.5.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
 </section>
@@ -4549,7 +4566,7 @@ GET /api/v1/reconstructions/{file_hash}
 <p id="appendix-A.4-1">Checks if a chunk exists in the global deduplication index.<a href="#appendix-A.4-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-text artwork" id="appendix-A.4-2">
 <pre>
-GET /api/v1/chunks/{namespace}/{chunk_hash}
+GET /v1/chunks/{namespace}/{chunk_hash}
 </pre><a href="#appendix-A.4-2" class="pilcrow">¶</a>
 </div>
 <p id="appendix-A.4-3">Path parameters:<a href="#appendix-A.4-3" class="pilcrow">¶</a></p>
@@ -4565,6 +4582,15 @@ GET /api/v1/chunks/{namespace}/{chunk_hash}
 <p id="appendix-A.4-6">The returned shard contains CAS info for xorbs that include the queried chunk.
 Chunk hashes in the response are protected with a keyed hash (see <a href="#global-deduplication" class="auto internal xref">Section 10.3</a>).<a href="#appendix-A.4-6" class="pilcrow">¶</a></p>
 <p id="appendix-A.4-7">Response (<code>404 Not Found</code>): Chunk is not tracked by global deduplication.<a href="#appendix-A.4-7" class="pilcrow">¶</a></p>
+<p id="appendix-A.4-8">Error responses:<a href="#appendix-A.4-8" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="appendix-A.4-9.1">
+            <p id="appendix-A.4-9.1.1"><code>400 Bad Request</code>: Invalid chunk hash format<a href="#appendix-A.4-9.1.1" class="pilcrow">¶</a></p>
+</li>
+          <li class="normal" id="appendix-A.4-9.2">
+            <p id="appendix-A.4-9.2.1"><code>401 Unauthorized</code>: Missing or invalid token<a href="#appendix-A.4-9.2.1" class="pilcrow">¶</a></p>
+</li>
+        </ul>
 </section>
 </div>
 <div id="upload-xorb">
@@ -4575,7 +4601,7 @@ Chunk hashes in the response are protected with a keyed hash (see <a href="#glob
 <p id="appendix-A.5-1">Uploads a serialized xorb to storage.<a href="#appendix-A.5-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-text artwork" id="appendix-A.5-2">
 <pre>
-POST /api/v1/xorbs/{namespace}/{xorb_hash}
+POST /v1/xorbs/{namespace}/{xorb_hash}
 Content-Type: application/octet-stream
 </pre><a href="#appendix-A.5-2" class="pilcrow">¶</a>
 </div>
@@ -4588,7 +4614,7 @@ Content-Type: application/octet-stream
             <p id="appendix-A.5-4.2.1"><code>xorb_hash</code>: Xorb hash as hex string (see <a href="#hash-string-format" class="auto internal xref">Section 6.5</a>)<a href="#appendix-A.5-4.2.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
-<p id="appendix-A.5-5">Request body: Serialized xorb binary (see <a href="#xorb-format" class="auto internal xref">Section 7</a>)<a href="#appendix-A.5-5" class="pilcrow">¶</a></p>
+<p id="appendix-A.5-5">Request body: Serialized xorb binary without footer (see <a href="#xorb-format" class="auto internal xref">Section 7</a>)<a href="#appendix-A.5-5" class="pilcrow">¶</a></p>
 <p id="appendix-A.5-6">Response (<code>200 OK</code>):<a href="#appendix-A.5-6" class="pilcrow">¶</a></p>
 <div class="lang-json sourcecode" id="appendix-A.5-7">
 <pre>
@@ -4620,11 +4646,11 @@ Content-Type: application/octet-stream
 <p id="appendix-A.6-1">Uploads a shard to register files in the system.<a href="#appendix-A.6-1" class="pilcrow">¶</a></p>
 <div class="alignLeft art-text artwork" id="appendix-A.6-2">
 <pre>
-POST /api/v1/shards
+POST /v1/shards
 Content-Type: application/octet-stream
 </pre><a href="#appendix-A.6-2" class="pilcrow">¶</a>
 </div>
-<p id="appendix-A.6-3">Request body: Serialized shard without footer (see <a href="#shard-format" class="auto internal xref">Section 9</a>)<a href="#appendix-A.6-3" class="pilcrow">¶</a></p>
+<p id="appendix-A.6-3">Request body: Serialized shard without lookup tables and footer (see <a href="#shard-format" class="auto internal xref">Section 9</a>)<a href="#appendix-A.6-3" class="pilcrow">¶</a></p>
 <p id="appendix-A.6-4">Response (<code>200 OK</code>):<a href="#appendix-A.6-4" class="pilcrow">¶</a></p>
 <div class="lang-json sourcecode" id="appendix-A.6-5">
 <pre>
@@ -4642,16 +4668,17 @@ Content-Type: application/octet-stream
             <p id="appendix-A.6-7.2.1"><code>1</code>: Shard was registered<a href="#appendix-A.6-7.2.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
-<p id="appendix-A.6-8">Error responses:<a href="#appendix-A.6-8" class="pilcrow">¶</a></p>
+<p id="appendix-A.6-8">Servers <span class="bcp14">MAY</span> also include an optional <code>shard_hash</code> string field containing the hex hash under which the server stored the shard.<a href="#appendix-A.6-8" class="pilcrow">¶</a></p>
+<p id="appendix-A.6-9">Error responses:<a href="#appendix-A.6-9" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="appendix-A.6-9.1">
-            <p id="appendix-A.6-9.1.1"><code>400 Bad Request</code>: Invalid shard format or referenced xorb missing<a href="#appendix-A.6-9.1.1" class="pilcrow">¶</a></p>
+<li class="normal" id="appendix-A.6-10.1">
+            <p id="appendix-A.6-10.1.1"><code>400 Bad Request</code>: Invalid shard format or referenced xorb missing<a href="#appendix-A.6-10.1.1" class="pilcrow">¶</a></p>
 </li>
-          <li class="normal" id="appendix-A.6-9.2">
-            <p id="appendix-A.6-9.2.1"><code>401 Unauthorized</code>: Missing or invalid token<a href="#appendix-A.6-9.2.1" class="pilcrow">¶</a></p>
+          <li class="normal" id="appendix-A.6-10.2">
+            <p id="appendix-A.6-10.2.1"><code>401 Unauthorized</code>: Missing or invalid token<a href="#appendix-A.6-10.2.1" class="pilcrow">¶</a></p>
 </li>
-          <li class="normal" id="appendix-A.6-9.3">
-            <p id="appendix-A.6-9.3.1"><code>403 Forbidden</code>: Insufficient token scope<a href="#appendix-A.6-9.3.1" class="pilcrow">¶</a></p>
+          <li class="normal" id="appendix-A.6-10.3">
+            <p id="appendix-A.6-10.3.1"><code>403 Forbidden</code>: Insufficient token scope<a href="#appendix-A.6-10.3.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
 </section>
